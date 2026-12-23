@@ -1,0 +1,14 @@
+node_modules/
+.next/
+.next-e2e/
+.next-verify/
+out/
+data/
+private_uploads/
+.env
+.env.local
+.env.*.local
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db

@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pena Basanta | Preview Ringan Satu File</title>
+  <style>
+    @font-face { font-family: "Plus Jakarta Sans"; src: url("public/fonts/plus-jakarta-sans-1.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+    @font-face { font-family: "Playfair Display"; src: url("public/fonts/playfair-display-1.woff2") format("woff2"); font-weight: 600 700; font-display: swap; }
+
+    :root {
+      --bg: #FAF6EE; --surface: #F2EADB; --text: #1F1812; --muted: #544639;
+      --accent: #7A5608; --cta: #9E2A2B; --cta-ink: #FAF6EE; --border: rgba(122,86,8,.28);
+      --topbar: #8A6A3A; --glass: linear-gradient(135deg, rgba(253,250,244,.86), rgba(244,236,222,.74));
+      --glass-nav: rgba(250,246,238,.8); --rim: rgba(255,255,255,.92);
+      --shadow: 0 18px 42px -18px rgba(31,24,18,.18), inset 0 1px 0 var(--rim);
+      --hero-scrim: linear-gradient(96deg, rgba(250,246,238,.18) 0%, rgba(250,246,238,.58) 44%, rgba(250,246,238,.86) 100%);
+      --story-scrim: linear-gradient(92deg, rgba(250,246,238,.9) 0%, rgba(250,246,238,.68) 54%, rgba(250,246,238,.18) 100%);
+      --soga:#7A4E1D; --songket:#9B1C2E; --indigo:#1B4D7A; --zamrud:#1B5E3F; --lembayung:#5C2D7A;
+    }
+    html[data-theme="dark"] {
+      --bg: #16110D; --surface: #221B15; --text: #FAF6EE; --muted: #D2C5B0;
+      --accent: #E0A938; --cta: #E0A938; --cta-ink: #16110D; --border: rgba(224,169,56,.26);
+      --topbar: #3A2E23; --glass: linear-gradient(135deg, rgba(40,31,24,.82), rgba(24,18,14,.74));
+      --glass-nav: rgba(22,17,13,.8); --rim: rgba(255,236,196,.28);
+      --shadow: 0 22px 50px -18px rgba(0,0,0,.64), inset 0 1px 0 var(--rim);
+      --hero-scrim: linear-gradient(96deg, rgba(22,17,13,.32) 0%, rgba(22,17,13,.76) 44%, rgba(22,17,13,.9) 100%);
+      --story-scrim: linear-gradient(92deg, rgba(22,17,13,.92) 0%, rgba(22,17,13,.78) 54%, rgba(22,17,13,.34) 100%);
+      --soga:#E3A857; --songket:#F27986; --indigo:#6BB0ED; --zamrud:#5CC492; --lembayung:#C294E8;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background: var(--bg); color: var(--text); font-family: "Plus Jakarta Sans", system-ui, sans-serif; }
+    body { margin: 0; overflow-x: clip; line-height: 1.6; }
+    h1,h2,h3,h4,.serif { font-family: "Playfair Display", Georgia, serif; margin: 0; letter-spacing: -.015em; }
+    a { color: inherit; }
+    button { font: inherit; cursor: pointer; }
+
+    /* Theme-aware dual image crossfade */
+    .t-light { opacity: 1; transition: opacity .45s cubic-bezier(.16,1,.3,1); }
+    .t-dark { opacity: 0; transition: opacity .45s cubic-bezier(.16,1,.3,1); }
+    html[data-theme="dark"] .t-light { opacity: 0; }
+    html[data-theme="dark"] .t-dark { opacity: 1; }
+
+    /* Semi-Liquid Glass */
+    .glass {
+      background: var(--glass); backdrop-filter: blur(18px) saturate(165%); -webkit-backdrop-filter: blur(18px) saturate(165%);
+      border: 1px solid var(--border); border-top-color: var(--rim); box-shadow: var(--shadow); border-radius: 16px;
+    }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px;
+      padding: 10px 20px; border-radius: 10px; font-weight: 600; font-size: 14px; text-decoration: none;
+      transition: transform .25s cubic-bezier(.16,1,.3,1), filter .2s ease;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-primary { background: var(--cta); color: var(--cta-ink); border: 1.5px solid var(--cta); }
+    .btn-secondary { background: var(--glass); color: var(--text); border: 1.5px solid var(--border); }
+
+    /* Header + plain topbar + scroll thread */
+    header { position: sticky; top: 0; z-index: 40; background: var(--glass-nav); backdrop-filter: blur(20px) saturate(175%); border-bottom: 1px solid var(--border); }
+    .topbar { height: 3px; width: 100%; background: var(--topbar); }
+    .nav-wrap { max-width: 1380px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; font-weight: 700; font-size: 24px; }
+    .emblem { position: relative; width: 40px; height: 40px; border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+    .emblem img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .nav-links { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+    .nav-links a { text-decoration: none; font-size: 14px; font-weight: 600; color: var(--muted); }
+    .nav-links a:hover { color: var(--text); }
+    .thread-track { height: 2px; width: 100%; overflow: hidden; }
+    .thread-fill { height: 100%; width: 100%; transform-origin: left center; transform: scaleX(0); background: linear-gradient(90deg, var(--accent), var(--cta)); }
+
+    /* Phase preview bar */
+    .phase-bar { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 12px; font-size: 12px; background: var(--surface); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+    .phase-btn { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); font-weight: 600; font-size: 12px; }
+    .phase-btn.active { background: var(--cta); color: var(--cta-ink); border-color: var(--cta); }
+
+    /* Full-bleed Hero (no side rails) */
+    .hero { position: relative; width: 100%; min-height: 78vh; overflow: hidden; box-shadow: 0 22px 46px -14px rgba(0,0,0,.35); z-index: 10; }
+    .hero-bg { position: absolute; inset: -24px 0; }
+    .hero-bg img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .hero-scrim { position: absolute; inset: 0; background: var(--hero-scrim); }
+    .hero-inner { position: relative; z-index: 2; max-width: 1380px; min-height: 78vh; margin: 0 auto; padding: 56px 24px; display: flex; align-items: center; justify-content: flex-end; }
+    .hero-card { max-width: 560px; width: 100%; padding: 32px; }
+    .hero-card h1 { font-size: clamp(2.3rem, 4.5vw, 3.4rem); line-height: 1.08; }
+    .meta-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; margin-top: 18px; padding: 14px; font-size: 13px; }
+    .countdown { display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; margin-top: 16px; }
+    .cd-box { text-align: center; padding: 10px 6px; }
+    .cd-num { font-size: 26px; font-weight: 700; display: block; font-variant-numeric: tabular-nums; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+
+    /* Below-hero Editorial Frame with Left/Right Batik Side Rails */
+    .page-frame { max-width: 1440px; margin: 0 auto; display: flex; align-items: stretch; }
+    .rail { position: relative; width: 58px; flex-shrink: 0; overflow: hidden; display: none; border-color: var(--border); }
+    @media (min-width: 1024px) { .rail { display: block; } }
+    .rail-left { border-right: 2px solid var(--border); box-shadow: inset -12px 0 22px -12px rgba(0,0,0,.28); }
+    .rail-right { border-left: 2px solid var(--border); box-shadow: inset 12px 0 22px -12px rgba(0,0,0,.28); }
+    .rail-layer { position: absolute; inset: -60px 0; background-repeat: repeat-y; background-size: 100% auto; opacity: .92; }
+    .content-col { flex: 1; min-width: 0; overflow-x: clip; }
+
+    /* Shadowed dividers & seam ornaments */
+    .divider-shadow { height: 1px; width: 100%; background: linear-gradient(90deg, transparent, var(--border) 15%, var(--accent) 50%, var(--border) 85%, transparent); box-shadow: 0 8px 20px 1px rgba(0,0,0,.22); }
+    section.band { position: relative; padding: 64px 24px; overflow-x: clip; }
+    .seam { position: absolute; inset: 0 0 auto 0; z-index: 1; pointer-events: none; }
+    .orn { position: absolute; width: 190px; height: 190px; opacity: .23; will-change: transform; }
+    .orn img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+    .orn.left { left: -64px; } .orn.right { right: -64px; }
+    .sec-inner { position: relative; z-index: 2; max-width: 1120px; margin: 0 auto; }
+    .sec-head { text-align: center; margin-bottom: 32px; }
+    .sec-head h2 { font-size: clamp(1.6rem, 3vw, 2.2rem); }
+    .sec-head p { color: var(--muted); max-width: 660px; margin: 10px auto 0; font-size: 15px; }
+
+    /* Tabs & Poster Grid */
+    .tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 28px; }
+    .tab { padding: 8px 16px; border-radius: 999px; border: 1px solid var(--border); background: var(--glass); color: var(--text); font-weight: 700; font-size: 13px; }
+    .tab.active { background: var(--cta); color: var(--cta-ink); border-color: var(--cta); }
+    .poster-grid { display: grid; gap: 22px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    .poster-card { display: flex; flex-direction: column; overflow: hidden; transition: transform .32s cubic-bezier(.16,1,.3,1); }
+    .poster-card:hover { transform: translateY(-5px); }
+    .frame-box { position: relative; width: 100%; max-width: 240px; aspect-ratio: 427/640; margin: 18px auto 6px; filter: drop-shadow(0 14px 22px rgba(20,14,9,.28)); }
+    .frame-inner { position: absolute; top: 11.4%; right: 13.7%; bottom: 11.7%; left: 13.7%; overflow: hidden; }
+    .frame-inner img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .frame-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+    .card-body { padding: 14px 18px 20px; flex: 1; display: flex; flex-direction: column; }
+    .badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 6px; border: 1px solid currentColor; width: fit-content; }
+
+    /* Story Strip */
+    .story { position: relative; overflow: hidden; box-shadow: 0 18px 40px -16px rgba(0,0,0,.3); }
+    .story-bg { position: absolute; inset: -24px 0; }
+    .story-bg img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .story-scrim { position: absolute; inset: 0; background: var(--story-scrim); }
+    .story-inner { position: relative; z-index: 2; max-width: 1120px; margin: 0 auto; padding: 56px 24px; }
+
+    /* Info & FAQ */
+    .split { display: grid; gap: 28px; grid-template-columns: 1fr; }
+    @media (min-width: 900px) { .split { grid-template-columns: 5fr 7fr; } }
+    .faq-item { border-bottom: 1px solid var(--border); }
+    .faq-q { width: 100%; text-align: left; background: none; border: 0; color: var(--text); padding: 16px 0; font-weight: 700; font-size: 16px; display: flex; justify-content: space-between; align-items: center; }
+    .faq-a { padding: 0 0 16px; color: var(--muted); font-size: 14px; display: none; }
+    .faq-item.open .faq-a { display: block; }
+
+    footer { background: #16110D; color: #FAF6EE; border-top: 1px solid rgba(224,169,56,.35); padding: 44px 24px; text-align: center; font-size: 13px; }
+    .hidden { display: none !important; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar"></div>
+    <div class="nav-wrap">
+      <a class="brand serif" href="#top">
+        <span class="emblem">
+          <img class="t-light" src="public/artwork/medallion-light.webp" alt="" />
+          <img class="t-dark" src="public/artwork/medallion-dark.webp" alt="" />
+        </span>
+        <span>Pena Basanta</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#top">Beranda</a>
+        <a href="#etalase">5 Pementasan</a>
+        <a href="#info" class="hide-archive">Info &amp; Loket</a>
+        <a href="#faq" class="hide-archive">FAQ</a>
+        <button id="themeBtn" type="button" class="btn btn-secondary" style="min-height:38px;padding:6px 12px;">Mode Gelap</button>
+      </nav>
+    </div>
+    <div class="phase-bar">
+      <span style="color:var(--muted);font-weight:600;">Pratinjau Fase:</span>
+      <button class="phase-btn" data-phase="TEASER">1. Teaser</button>
+      <button class="phase-btn active" data-phase="SALES">2. Penjualan</button>
+      <button class="phase-btn" data-phase="SHOWDAY">3. Hari-H</button>
+      <button class="phase-btn" data-phase="ARCHIVE">4. Dokumentasi</button>
+    </div>
+    <div class="thread-track"><div id="threadFill" class="thread-fill"></div></div>
+  </header>
+
+  <!-- 1. FULL-BLEED HERO (NO SIDE RAILS) -->
+  <section id="top" class="hero">
+    <div class="hero-bg">
+      <img class="t-light" src="public/artwork/hero-stage-light.webp" alt="Panggung Pena Basanta Terang" />
+      <img class="t-dark" src="public/artwork/hero-stage-dark.webp" alt="Panggung Pena Basanta Gelap" />
+    </div>
+    <div class="hero-scrim"></div>
+    <div class="hero-inner">
+      <div class="hero-card glass">
+        <div id="showdayBadge" class="badge hidden" style="color:var(--accent);margin-bottom:12px;">Acara Berlangsung Hari Ini: Loket Pengambilan Tiket Dibuka</div>
+        <h1>Pena Basanta</h1>
+        <p style="margin:12px 0 0;">Lima kelas 11 mempersembahkan lima pementasan teater dengan judul, genre, dan kisah yang berbeda dalam satu panggung festival.</p>
+        <div class="meta-grid glass">
+          <div><strong style="color:var(--accent);display:block;">Tanggal &amp; Open Gate</strong>[REAL DATA - Diatur di Admin]</div>
+          <div><strong style="color:var(--accent);display:block;">Lokasi Pertunjukan</strong>[REAL DATA - Gedung / Aula]</div>
+        </div>
+        <div id="teaserCd" class="hidden">
+          <p style="margin:14px 0 6px;font-size:12px;font-weight:700;color:var(--accent);text-transform:uppercase;">Hitung Mundur Pembukaan Tiket</p>
+          <div class="countdown">
+            <div class="cd-box glass"><span id="cdD" class="cd-num">12</span><small>Hari</small></div>
+            <div class="cd-box glass"><span id="cdH" class="cd-num">08</span><small>Jam</small></div>
+            <div class="cd-box glass"><span id="cdM" class="cd-num">30</span><small>Menit</small></div>
+            <div class="cd-box glass"><span id="cdS" class="cd-num">00</span><small>Detik</small></div>
+          </div>
+        </div>
+        <div id="heroCtas" class="cta-row"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BELOW HERO: LEFT/RIGHT BATIK SIDE RAILS + ROTATING ORNAMENTS -->
+  <div class="page-frame">
+    <aside class="rail rail-left" aria-hidden="true">
+      <div class="rail-layer t-light" style="background-image:url('public/artwork/side-rail-left-light.webp');"></div>
+      <div class="rail-layer t-dark" style="background-image:url('public/artwork/side-rail-left-dark.webp');"></div>
+    </aside>
+
+    <main class="content-col">
+      <!-- ARCHIVE DOCUMENTATION BLOCK (FASE 4 ONLY) -->
+      <section id="arsip" class="band hidden">
+        <div class="sec-inner">
+          <div class="glass" style="padding:36px;text-align:center;">
+            <h2 class="serif" style="font-size:2rem;">Dokumentasi &amp; Arsip Digital Pena Basanta</h2>
+            <p style="color:var(--muted);max-width:660px;margin:12px auto 0;">Terima kasih kepada seluruh penonton, siswa kelas 11, guru, dan panitia yang telah menyukseskan lima pementasan teater Pena Basanta.</p>
+            <div class="cta-row" style="justify-content:center;"><a href="#etalase" class="btn btn-primary">Jelajahi Dokumentasi 5 Pementasan</a></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ETALASE 5 PEMENTASAN -->
+      <section id="etalase" class="band">
+        <div class="seam">
+          <div class="orn left spin" style="top:24px;" data-dir="1"><img class="t-light" src="public/artwork/batik-mandala-light.webp" alt="" /><img class="t-dark" src="public/artwork/batik-mandala-dark.webp" alt="" /></div>
+          <div class="orn right spin" style="top:24px;" data-dir="-1"><img class="t-light" src="public/artwork/ornament-kawung-light.webp" alt="" /><img class="t-dark" src="public/artwork/ornament-kawung-dark.webp" alt="" /></div>
+        </div>
+        <div class="sec-inner">
+          <div class="sec-head">
+            <h2>Etalase 5 Pementasan Kelas 11</h2>
+            <p>Lima kelas menyajikan lima naskah berbeda di dalam bingkai ukiran klasik. Filter per kelas untuk melihat pratinjau cepat.</p>
+          </div>
+          <div id="classTabs" class="tabs"></div>
+          <div id="posterGrid" class="poster-grid"></div>
+        </div>
+      </section>
+
+      <!-- STORY & ABOUT (HIDDEN IN ARCHIVE) -->
+      <div class="hide-archive">
+        <div class="divider-shadow"></div>
+        <div class="story">
+          <div class="story-bg">
+            <img class="t-light" src="public/artwork/story-band-light.webp" alt="" />
+            <img class="t-dark" src="public/artwork/story-band-dark.webp" alt="" />
+          </div>
+          <div class="story-scrim"></div>
+          <div class="story-inner">
+            <div class="glass" style="max-width:560px;padding:30px;">
+              <h2 class="serif" style="font-size:2rem;line-height:1.15;">Lima kelas, lima naskah, satu festival teater</h2>
+              <p style="margin:12px 0 0;">Setiap kelas 11 mementaskan satu lakon teater penuh yang dirancang, disutradarai, dan dimainkan langsung oleh siswa.</p>
+              <p id="aboutSchemeBox" class="glass" style="padding:12px 14px;margin-top:14px;font-size:13px;font-weight:600;color:var(--accent);"></p>
+              <div id="aboutCtas" class="cta-row"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- INFO & LOKET (HIDDEN IN ARCHIVE) -->
+      <section id="info" class="band hide-archive">
+        <div class="divider-shadow" style="position:absolute;top:0;left:0;"></div>
+        <div class="seam">
+          <div class="orn left spin" style="top:-90px;" data-dir="1"><img class="t-light" src="public/artwork/ornament-bunga-soga-light.webp" alt="" /><img class="t-dark" src="public/artwork/ornament-bunga-soga-dark.webp" alt="" /></div>
+          <div class="orn right sway" style="top:-90px;" data-dir="-1"><img class="t-light" src="public/artwork/ornament-wayang-light.webp" alt="" /><img class="t-dark" src="public/artwork/ornament-wayang-dark.webp" alt="" /></div>
+        </div>
+        <div class="sec-inner split">
+          <div>
+            <h2 class="serif" style="font-size:1.9rem;">Informasi Hari-H, Lokasi, &amp; Aturan</h2>
+            <p style="color:var(--muted);font-size:14px;">Pastikan Anda menyimpan Kode Booking untuk pengambilan tiket &amp; gelang masuk sebelum open gate.</p>
+            <div class="glass" style="padding:20px;margin-top:16px;">
+              <h3 style="color:var(--accent);font-size:1.15rem;">Pengambilan Tiket di Loket</h3>
+              <p style="font-size:14px;margin:8px 0 0;">Tunjukkan Kode Booking dan Nama Pemesan di loket pada Hari-H untuk pengambilan tiket, penukaran gelang masuk, maupun pelunasan reservasi Bayar di Sekolah.</p>
+            </div>
+          </div>
+          <div class="glass" style="padding:24px;">
+            <h3 style="font-size:1.25rem;margin-bottom:12px;">Aturan Ruang Teater</h3>
+            <ol style="margin:0;padding-left:20px;font-size:14px;color:var(--muted);display:grid;gap:10px;">
+              <li><strong style="color:var(--text);">Hadir sebelum open gate</strong> agar penukaran gelang tidak menumpuk.</li>
+              <li><strong style="color:var(--text);">Mode senyap ponsel</strong> serta matikan lampu kilat kamera selama pementasan.</li>
+              <li><strong style="color:var(--text);">Penukaran rombongan sekaligus</strong> per 1 kode booking di loket.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- FAQ (HIDDEN IN ARCHIVE) -->
+      <section id="faq" class="band hide-archive">
+        <div class="divider-shadow" style="position:absolute;top:0;left:0;"></div>
+        <div class="sec-inner">
+          <div class="sec-head"><h2>Pertanyaan yang Sering Diajukan</h2></div>
+          <div id="faqList" style="max-width:780px;margin:0 auto;"></div>
+        </div>
+      </section>
+    </main>
+
+    <aside class="rail rail-right" aria-hidden="true">
+      <div class="rail-layer t-light" style="background-image:url('public/artwork/side-rail-right-light.webp');"></div>
+      <div class="rail-layer t-dark" style="background-image:url('public/artwork/side-rail-right-dark.webp');"></div>
+    </aside>
+  </div>
+
+  <footer>
+    <strong class="serif" style="font-size:1.4rem;">Pena Basanta</strong>
+    <p style="color:#D2C5B0;margin:8px 0 0;">Preview Statis Satu File (Ringan, WebP) · Untuk fitur penuh (Pemesanan Tiket, Admin CMS, Loket &amp; Database) jalankan <code>npm run dev</code>.</p>
+  </footer>
+
+  <script>
+    const SHOWS = [
+      { id: "11-1", cls: "Kelas XI-1", title: "Pementasan Kelas XI-1", tone: "var(--soga)", key: "soga", desc: "[REAL DATA - Genre & sinopsis singkat diatur di Panel Admin]" },
+      { id: "11-2", cls: "Kelas XI-2", title: "Pementasan Kelas XI-2", tone: "var(--songket)", key: "songket", desc: "[REAL DATA - Genre & sinopsis singkat diatur di Panel Admin]" },
+      { id: "11-3", cls: "Kelas XI-3", title: "Pementasan Kelas XI-3", tone: "var(--indigo)", key: "indigo", desc: "[REAL DATA - Genre & sinopsis singkat diatur di Panel Admin]" },
+      { id: "11-4", cls: "Kelas XI-4", title: "Pementasan Kelas XI-4", tone: "var(--zamrud)", key: "zamrud", desc: "[REAL DATA - Genre & sinopsis singkat diatur di Panel Admin]" },
+      { id: "11-5", cls: "Kelas XI-5", title: "Pementasan Kelas XI-5", tone: "var(--lembayung)", key: "lembayung", desc: "[REAL DATA - Genre & sinopsis singkat diatur di Panel Admin]" }
+    ];
+    const FAQS = [
+      { q: "Bagaimana cara pengambilan tiket & penukaran gelang di Hari-H?", a: "Tunjukkan Kode Booking (PB-XXXX-XXXX) beserta Nama Pemesan saat pengambilan tiket di loket." },
+      { q: "Apakah perlu membuat akun untuk memesan tiket?", a: "Tidak perlu membuat akun. Semua data tiket dikirim ke email dan bisa dicek lewat menu Cek Tiket." },
+      { q: "Apakah 1 tiket berlaku untuk semua 5 pementasan?", a: "Mengikuti skema tiket aktif yang diatur panitia di Panel Admin (bawaan: 1 tiket kursi bebas untuk rangkaian 5 pementasan)." }
+    ];
+
+    let activeClass = "ALL", activePhase = "SALES";
+    const root = document.documentElement, themeBtn = document.getElementById("themeBtn");
+
+    function setTheme(t) {
+      root.setAttribute("data-theme", t);
+      themeBtn.textContent = t === "dark" ? "Mode Terang" : "Mode Gelap";
+      try { localStorage.setItem("penbas_preview_theme", t); } catch {}
+    }
+    try { setTheme(localStorage.getItem("penbas_preview_theme") === "dark" ? "dark" : "light"); } catch { setTheme("light"); }
+    themeBtn.onclick = () => setTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+
+    function renderPosters() {
+      const tabs = document.getElementById("classTabs");
+      tabs.innerHTML = [{ id: "ALL", cls: "Semua 5 Kelas" }, ...SHOWS].map(t =>
+        `<button class="tab ${activeClass === t.id ? "active" : ""}" data-cls="${t.id}">${t.cls}</button>`
+      ).join("");
+      tabs.querySelectorAll("button").forEach(b => b.onclick = () => { activeClass = b.dataset.cls; renderPosters(); });
+
+      const list = activeClass === "ALL" ? SHOWS : SHOWS.filter(s => s.id === activeClass);
+      document.getElementById("posterGrid").innerHTML = list.map(s => `
+        <article class="poster-card glass" style="border-color:${s.tone};">
+          <div style="height:4px;background:${s.tone};"></div>
+          <div class="frame-box">
+            <div class="frame-inner">
+              <img class="t-light" src="public/artwork/poster-slot-${s.key}-light.webp" alt="${s.title}" loading="lazy" />
+              <img class="t-dark" src="public/artwork/poster-slot-${s.key}-dark.webp" alt="" loading="lazy" />
+            </div>
+            <img class="frame-overlay t-light" src="public/artwork/poster-frame-light.webp" alt="" />
+            <img class="frame-overlay t-dark" src="public/artwork/poster-frame-dark.webp" alt="" />
+          </div>
+          <div class="card-body">
+            <span class="badge" style="color:${s.tone};">${s.cls}</span>
+            <h3 class="serif" style="font-size:1.3rem;margin-top:8px;">${s.title}</h3>
+            <p style="font-size:13px;color:var(--muted);margin:8px 0 0;">${s.desc}</p>
+          </div>
+        </article>
+      `).join("");
+    }
+
+    function applyPhase(ph) {
+      activePhase = ph;
+      document.querySelectorAll(".phase-btn").forEach(b => b.classList.toggle("active", b.dataset.phase === ph));
+      document.getElementById("showdayBadge").classList.toggle("hidden", ph !== "SHOWDAY");
+      document.getElementById("teaserCd").classList.toggle("hidden", ph !== "TEASER");
+      document.getElementById("arsip").classList.toggle("hidden", ph !== "ARCHIVE");
+      document.querySelectorAll(".hide-archive").forEach(el => el.classList.toggle("hidden", ph === "ARCHIVE"));
+
+      const heroCtas = document.getElementById("heroCtas");
+      const aboutCtas = document.getElementById("aboutCtas");
+      const schemeBox = document.getElementById("aboutSchemeBox");
+
+      if (ph === "TEASER") {
+        heroCtas.innerHTML = `<a href="#etalase" class="btn btn-primary">Ingatkan Saya Saat Tiket Dibuka</a><a href="#etalase" class="btn btn-secondary">Lihat 5 Pementasan</a>`;
+        schemeBox.textContent = "Penjualan tiket belum dibuka. Intip 5 pementasan terlebih dahulu dan daftar pengingat saat rilis.";
+        aboutCtas.innerHTML = `<a href="#etalase" class="btn btn-primary">Ingatkan Saya</a><a href="#etalase" class="btn btn-secondary">Lihat 5 Pementasan</a>`;
+      } else if (ph === "ARCHIVE") {
+        heroCtas.innerHTML = `<a href="#arsip" class="btn btn-primary">Lihat Dokumentasi &amp; Arsip Festival</a>`;
+      } else if (ph === "SHOWDAY") {
+        heroCtas.innerHTML = `<a href="#info" class="btn btn-primary">Cek Kode Booking</a><a href="#etalase" class="btn btn-secondary">Lihat 5 Pementasan</a>`;
+        schemeBox.textContent = "Skema aktif saat ini: 1 tiket kursi bebas berlaku untuk menyaksikan seluruh rangkaian 5 pementasan.";
+        aboutCtas.innerHTML = `<a href="#info" class="btn btn-primary">Info Pengambilan Tiket di Loket</a>`;
+      } else {
+        heroCtas.innerHTML = `<a href="#etalase" class="btn btn-primary">Pesan Tiket Pena Basanta</a><a href="#etalase" class="btn btn-secondary">Lihat 5 Pementasan</a>`;
+        schemeBox.textContent = "Skema aktif saat ini: 1 tiket kursi bebas berlaku untuk menyaksikan seluruh rangkaian 5 pementasan.";
+        aboutCtas.innerHTML = `<a href="#etalase" class="btn btn-primary">Pesan Tiket Pena Basanta</a>`;
+      }
+    }
+
+    document.querySelectorAll(".phase-btn").forEach(b => b.onclick = () => applyPhase(b.dataset.phase));
+
+    // FAQ accordion
+    const faqList = document.getElementById("faqList");
+    faqList.innerHTML = FAQS.map((f, i) => `
+      <div class="faq-item ${i === 0 ? "open" : ""}">
+        <button class="faq-q" type="button"><span>${f.q}</span><span>+</span></button>
+        <div class="faq-a">${f.a}</div>
+      </div>
+    `).join("");
+    faqList.querySelectorAll(".faq-q").forEach(q => q.onclick = () => q.parentElement.classList.toggle("open"));
+
+    // Scroll progress thread + Nusantara ornament spin/sway
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const threadFill = document.getElementById("threadFill");
+    const spins = [...document.querySelectorAll(".orn.spin")];
+    const sways = [...document.querySelectorAll(".orn.sway")];
+    let ticking = false;
+    function onScroll() {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        ticking = false;
+        const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        const p = Math.min(1, Math.max(0, window.scrollY / max));
+        threadFill.style.transform = `scaleX(${p.toFixed(4)})`;
+        if (!reduceMotion) {
+          spins.forEach(el => {
+            const d = Number(el.dataset.dir || 1);
+            el.style.transform = `rotate(${(p * 260 * d).toFixed(1)}deg)`;
+          });
+          sways.forEach(el => {
+            const d = Number(el.dataset.dir || 1);
+            el.style.transform = `rotate(${(Math.sin(p * 6) * 6 * d).toFixed(2)}deg) translateY(${((0.5 - p) * 28).toFixed(1)}px)`;
+          });
+        }
+      });
+    }
+    window.addEventListener("scroll", onScroll, { passive: true });
+    renderPosters();
+    applyPhase("SALES");
+    onScroll();
+  </script>
+</body>
+</html>

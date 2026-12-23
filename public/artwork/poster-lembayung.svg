@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" role="img" aria-label="Slot poster netral pementasan kelas 5">
+  <defs>
+    <linearGradient id="bg5" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1B1821"/>
+      <stop offset="52%" stop-color="#272130"/>
+      <stop offset="100%" stop-color="#121017"/>
+    </linearGradient>
+    <radialGradient id="spot5" cx="50%" cy="24%" r="60%">
+      <stop offset="0%" stop-color="#FAF6EE" stop-opacity="0.25"/>
+      <stop offset="55%" stop-color="#D8CBE5" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#121017" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="600" height="900" fill="url(#bg5)"/>
+  <rect width="600" height="900" fill="url(#spot5)"/>
+  <polygon points="235,0 365,0 520,660 80,660" fill="#FAF6EE" opacity="0.04"/>
+  <rect x="28" y="28" width="544" height="844" fill="none" stroke="#FAF6EE" stroke-opacity="0.22" stroke-width="1.5"/>
+  <rect x="44" y="44" width="512" height="812" fill="none" stroke="#FAF6EE" stroke-opacity="0.1" stroke-width="1"/>
+  <path d="M44 44 L112 44 C102 220 82 400 72 640 L44 640 Z" fill="#0E0B12" opacity="0.52"/>
+  <path d="M556 44 L488 44 C498 220 518 400 528 640 L556 640 Z" fill="#0E0B12" opacity="0.52"/>
+  <line x1="74" y1="640" x2="526" y2="640" stroke="#FAF6EE" stroke-opacity="0.24" stroke-width="1"/>
+  <ellipse cx="300" cy="640" rx="150" ry="18" fill="#FAF6EE" opacity="0.08"/>
+  <circle cx="300" cy="340" r="56" fill="none" stroke="#FAF6EE" stroke-opacity="0.28" stroke-width="1.5"/>
+  <circle cx="300" cy="340" r="36" fill="none" stroke="#FAF6EE" stroke-opacity="0.16" stroke-width="1"/>
+  <polygon points="288,324 322,340 288,356" fill="#FAF6EE" opacity="0.55"/>
+  <text x="300" y="718" text-anchor="middle" fill="#FAF6EE" fill-opacity="0.9" font-family="Georgia, serif" font-size="22" letter-spacing="2">SLOT POSTER KELAS 5</text>
+  <text x="300" y="754" text-anchor="middle" fill="#D2C5B0" font-family="system-ui, sans-serif" font-size="14" letter-spacing="0.6">[REAL DATA - Unggah Poster 2:3 di Panel Admin]</text>
+  <text x="300" y="782" text-anchor="middle" fill="#D2C5B0" fill-opacity="0.72" font-family="system-ui, sans-serif" font-size="12">Poster tampil utuh tanpa filter atau overlay motif</text>
+</svg>
