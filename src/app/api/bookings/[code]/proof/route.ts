@@ -57,9 +57,16 @@ export async function POST(
       return NextResponse.json({ error: "Pesanan tidak ditemukan atau verifikasi tidak cocok." }, { status: 403 });
     }
 
-    if (order.paymentMethod !== "MANUAL_TRANSFER" || order.status !== "PENDING_MANUAL") {
+    const isManualPending =
+      order.paymentMethod === "MANUAL_TRANSFER" && order.status === "PENDING_MANUAL";
+    const isDirectQrisPending =
+      order.paymentMethod === "PG_AUTO" &&
+      order.status === "PENDING_PG" &&
+      Boolean(order.pgPaymentUrl?.startsWith("/bayar/qris"));
+
+    if (!isManualPending && !isDirectQrisPending) {
       return NextResponse.json(
-        { error: "Bukti transfer hanya dapat diunggah untuk pesanan transfer manual yang menunggu verifikasi." },
+        { error: "Bukti pembayaran hanya dapat diunggah untuk pesanan yang menunggu verifikasi." },
         { status: 409 }
       );
     }
@@ -86,7 +93,7 @@ export async function POST(
     return NextResponse.json(
       {
         ok: true,
-        message: "Bukti transfer berhasil diunggah dan sedang menunggu verifikasi Super Admin.",
+        message: "Bukti pembayaran berhasil diunggah dan sedang menunggu verifikasi Admin.",
         proof: insertedProof,
       },
       { status: 201 }

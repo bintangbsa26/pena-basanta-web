@@ -17,7 +17,8 @@ const NAV_GROUPS = [
     items: [
       { href: "/admin", label: "Ringkasan & 4 Fase", short: "R4" },
       { href: "/admin/orders", label: "Pesanan & Verifikasi", short: "PV" },
-      { href: "/admin/tickets", label: "Tiket & Pembayaran", short: "TP" },
+      { href: "/admin/payment", label: "Sistem Pembayaran", short: "SP" },
+      { href: "/admin/tickets", label: "Tiket & Kuota Sesi", short: "TK" },
     ],
   },
   {

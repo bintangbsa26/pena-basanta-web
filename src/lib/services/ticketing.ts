@@ -15,6 +15,7 @@ import { generateAccessToken, generateBookingCode } from "@/lib/security/crypto"
 import { normalizeIndonesianPhone, sanitizePlainText } from "@/lib/security/sanitize";
 import { deletePrivatePaymentProof } from "@/lib/security/private-storage";
 import { createPaymentGatewayInvoice, type VerifiedWebhookEvent } from "./payment-gateway";
+import { normalizePaymentConfig, sanitizePublicPaymentConfig } from "./payment-config";
 import { sendBookingEmail } from "./email";
 import { writeAuditLog, type AuditActor } from "./audit";
 import { formatOrderStatusLabel } from "@/lib/format";
@@ -54,6 +55,7 @@ export interface PublicTicketProductView {
   isLowStock: boolean;
   sessions: Array<{
     id: string;
+    showId: string | null;
     sessionName: string;
     physicalCapacity: number;
     bookedCount: number;
@@ -67,10 +69,16 @@ export async function getPublicTicketCatalog(): Promise<{
   eventPhase: string;
 }> {
   const db = await getDb();
-  const [settings] = await db.select().from(siteSettings).limit(1);
+  const [[settings], allShows] = await Promise.all([
+    db.select().from(siteSettings).limit(1),
+    db.select().from(shows),
+  ]);
   if (!settings) {
     throw new TicketingError("Konfigurasi situs belum tersedia.", 500, "NO_SETTINGS");
   }
+
+  const showRefs = allShows.map((s) => ({ id: s.id, className: s.className, title: s.title }));
+  const publicPaymentConfig = sanitizePublicPaymentConfig(settings.paymentConfig, showRefs);
 
   const now = new Date();
   const activeProducts = await db
@@ -82,7 +90,7 @@ export async function getPublicTicketCatalog(): Promise<{
   const allSessions = await db.select().from(showSessions);
   const sessionMap = new Map(allSessions.map((s) => [s.id, s]));
 
-  const capPct = Math.max(0, Math.min(100, settings.paymentConfig.onsite_cap_percent));
+  const capPct = Math.max(0, Math.min(100, publicPaymentConfig.onsite_cap_percent));
 
   const products: PublicTicketProductView[] = activeProducts
     .filter((p) => {
@@ -139,6 +147,7 @@ export async function getPublicTicketCatalog(): Promise<{
         isLowStock: remainingQuota > 0 && remainingQuota <= Math.max(10, Math.ceil(totalCapacity * 0.15)),
         sessions: linkedSessions.map((s) => ({
           id: s.id,
+          showId: s.showId,
           sessionName: s.sessionName,
           physicalCapacity: s.physicalCapacity,
           bookedCount: s.bookedCount,
@@ -149,7 +158,7 @@ export async function getPublicTicketCatalog(): Promise<{
 
   return {
     products,
-    paymentConfig: settings.paymentConfig,
+    paymentConfig: publicPaymentConfig,
     eventPhase: settings.eventPhase,
   };
 }
@@ -160,7 +169,7 @@ export interface CreateBookingInput {
   buyerName: string;
   buyerPhone: string;
   buyerEmail: string;
-  buyerCategory: BuyerCategory;
+  buyerCategory?: BuyerCategory;
   paymentMethod: PaymentMethod;
   supportedShowId?: string | null;
   agreedRules: boolean;
@@ -190,6 +199,20 @@ export function calculateOrderTotals(params: {
     params.paymentConfig.unique_code_enabled
   ) {
     uniqueCodeIdr = 101 + (crypto.randomBytes(2).readUInt16BE(0) % 798); // 101..898
+  }
+
+  // Add 3-digit unique code to direct QRIS (when Mayar is not active) so Auto-Notif HP
+  // can unmistakably match incoming payment notifications by exact Rupiah nominal!
+  if (
+    params.paymentMethod === "PG_AUTO" &&
+    (params.paymentConfig.qris_config?.qris_auto_mutasi_enabled ||
+      params.paymentConfig.qris_config?.qris_unique_code_enabled)
+  ) {
+    const q = params.paymentConfig.qris_config;
+    const hasMayar = Boolean(q?.mayar_enabled && (q.mayar_api_key?.trim() || process.env.MAYAR_API_KEY));
+    if (!hasMayar) {
+      uniqueCodeIdr = 101 + (crypto.randomBytes(2).readUInt16BE(0) % 798); // 101..898
+    }
   }
 
   return {
@@ -248,9 +271,9 @@ export async function createBookingOrder(input: CreateBookingInput) {
       );
     }
 
-    const payCfg = settings.paymentConfig;
+    const payCfg = normalizePaymentConfig(settings.paymentConfig);
     if (input.paymentMethod === "PG_AUTO" && !payCfg.pg_auto_enabled) {
-      throw new TicketingError("Pembayaran otomatis sedang tidak aktif.", 400, "PAYMENT_DISABLED");
+      throw new TicketingError("Pembayaran otomatis QRIS sedang tidak aktif.", 400, "PAYMENT_DISABLED");
     }
     if (input.paymentMethod === "MANUAL_TRANSFER" && !payCfg.manual_transfer_enabled) {
       throw new TicketingError("Transfer manual sedang tidak aktif.", 400, "PAYMENT_DISABLED");
@@ -309,8 +332,9 @@ export async function createBookingOrder(input: CreateBookingInput) {
       );
     }
 
-    // Limit max 1 active unpaid RESERVED_ONSITE order per normalized WA number
+    // Limit active unpaid RESERVED_ONSITE orders per normalized WA number
     if (input.paymentMethod === "PAY_AT_SCHOOL") {
+      const maxUnpaid = Math.max(1, payCfg.onsite_max_unpaid_per_wa ?? 1);
       const existingUnpaidOnsite = await tx
         .select({ id: bookingOrders.id, bookingCode: bookingOrders.bookingCode })
         .from(bookingOrders)
@@ -319,12 +343,11 @@ export async function createBookingOrder(input: CreateBookingInput) {
             eq(bookingOrders.buyerPhone, normalizedPhone),
             eq(bookingOrders.status, "RESERVED_ONSITE")
           )
-        )
-        .limit(1);
+        );
 
-      if (existingUnpaidOnsite[0]) {
+      if (existingUnpaidOnsite.length >= maxUnpaid) {
         throw new TicketingError(
-          `Nomor WhatsApp ini masih memiliki 1 pesanan Bayar di Sekolah yang belum lunas (${existingUnpaidOnsite[0].bookingCode}). Lunasi pesanan sebelumnya atau pilih metode bayar lain.`,
+          `Nomor WhatsApp ini masih memiliki ${existingUnpaidOnsite.length} pesanan Bayar di Sekolah yang belum lunas (${existingUnpaidOnsite[0].bookingCode}). Lunasi pesanan sebelumnya atau pilih metode bayar lain.`,
           409,
           "ONSITE_LIMIT_REACHED",
           { existingBookingCode: existingUnpaidOnsite[0].bookingCode }
@@ -381,15 +404,25 @@ export async function createBookingOrder(input: CreateBookingInput) {
       }
     }
 
-    // Validate optional supportedShowId if provided
+    // Validate selected drama/show if provided (stored in supportedShowId & snapshot)
     let validSupportedShowId: string | null = null;
+    let selectedClassName: string | null = null;
+    let selectedShowTitle: string | null = null;
     if (input.supportedShowId) {
       const [showRow] = await tx
-        .select({ id: shows.id })
+        .select({
+          id: shows.id,
+          className: shows.className,
+          title: shows.title,
+        })
         .from(shows)
         .where(eq(shows.id, input.supportedShowId))
         .limit(1);
-      if (showRow) validSupportedShowId = showRow.id;
+      if (showRow) {
+        validSupportedShowId = showRow.id;
+        selectedClassName = showRow.className;
+        selectedShowTitle = showRow.title;
+      }
     }
 
     // Atomically deduct stock across every linked session + product
@@ -441,6 +474,9 @@ export async function createBookingOrder(input: CreateBookingInput) {
       session_ids: lockedSessions.map((s) => s.id),
       session_names: lockedSessions.map((s) => s.session_name),
       rules_version: "2026.1",
+      selected_show_id: validSupportedShowId,
+      selected_class_name: selectedClassName,
+      selected_show_title: selectedShowTitle,
     };
 
     const bookingCode = generateBookingCode();
@@ -457,7 +493,7 @@ export async function createBookingOrder(input: CreateBookingInput) {
         buyerName: cleanName,
         buyerPhone: normalizedPhone,
         buyerEmail: cleanEmail,
-        buyerCategory: input.buyerCategory,
+        buyerCategory: input.buyerCategory ?? "UMUM",
         quantity: input.quantity,
         subtotalIdr: totals.subtotalIdr,
         feeIdr: totals.feeIdr,
@@ -471,10 +507,11 @@ export async function createBookingOrder(input: CreateBookingInput) {
     return {
       order: inserted,
       eventName: settings.eventMeta.event_name,
+      paymentConfig: payCfg,
     };
   });
 
-  // If PG_AUTO, create payment gateway invoice outside the DB row lock
+  // If PG_AUTO, create payment gateway / QRIS invoice outside the DB row lock (with automatic failover!)
   let finalOrder = created.order;
   if (finalOrder.paymentMethod === "PG_AUTO") {
     try {
@@ -487,15 +524,24 @@ export async function createBookingOrder(input: CreateBookingInput) {
         buyerEmail: finalOrder.buyerEmail,
         buyerPhone: finalOrder.buyerPhone,
         productName: finalOrder.entitlementSnapshot.product_name,
+        paymentConfig: created.paymentConfig,
       });
 
       const db = await getDb();
+      const updatedSnapshot: EntitlementSnapshot = {
+        ...finalOrder.entitlementSnapshot,
+        qris_provider: invoice.provider === "SIMULATOR" ? undefined : invoice.provider,
+        qris_payload: invoice.qrString,
+        qris_auto_verify: Boolean(invoice.autoVerify),
+        mayar_invoice_id: invoice.mayarInvoiceId,
+      };
       const [updated] = await db
         .update(bookingOrders)
         .set({
           pgReference: invoice.pgReference,
           pgPaymentUrl: invoice.paymentUrl,
           pgExpiresAt: invoice.expiresAt,
+          entitlementSnapshot: updatedSnapshot,
         })
         .where(eq(bookingOrders.id, finalOrder.id))
         .returning();
@@ -965,9 +1011,9 @@ export async function approveManualOrder(orderId: string, actor: AuditActor) {
     if (!row) {
       throw new TicketingError("Pesanan tidak ditemukan.", 404, "ORDER_NOT_FOUND");
     }
-    if (row.status !== "PENDING_MANUAL") {
+    if (row.status !== "PENDING_MANUAL" && row.status !== "PENDING_PG") {
       throw new TicketingError(
-        `Pesanan ini berstatus "${formatOrderStatusLabel(row.status)}", bukan menunggu verifikasi transfer manual.`,
+        `Pesanan ini berstatus "${formatOrderStatusLabel(row.status)}", bukan menunggu verifikasi pembayaran.`,
         409,
         "INVALID_STATE_TRANSITION"
       );
@@ -986,7 +1032,7 @@ export async function approveManualOrder(orderId: string, actor: AuditActor) {
 
     await tx
       .update(paymentProofs)
-      .set({ reviewStatus: "APPROVED", reviewNote: "Disetujui oleh Super Admin" })
+      .set({ reviewStatus: "APPROVED", reviewNote: "Disetujui oleh Admin" })
       .where(and(eq(paymentProofs.bookingOrderId, orderId), eq(paymentProofs.reviewStatus, "PENDING")));
 
     await writeAuditLog(
@@ -1034,8 +1080,8 @@ export async function rejectPaymentProofForReupload(
       .from(bookingOrders)
       .where(eq(bookingOrders.id, orderId))
       .limit(1);
-    if (!order || order.status !== "PENDING_MANUAL") {
-      throw new TicketingError("Pesanan bukan dalam status verifikasi transfer manual.", 409, "INVALID_STATE");
+    if (!order || (order.status !== "PENDING_MANUAL" && order.status !== "PENDING_PG")) {
+      throw new TicketingError("Pesanan bukan dalam status menunggu verifikasi bukti pembayaran.", 409, "INVALID_STATE");
     }
 
     await tx
@@ -1562,4 +1608,88 @@ export async function executeH30PiiPurge(actor: AuditActor): Promise<{
   });
 
   return { purgedOrdersCount, deletedProofsCount };
+}
+
+/**
+ * Matches an incoming QRIS notification amount against active PENDING_PG orders
+ * and automatically marks the unique matching order as PAID.
+ */
+export async function matchAndSettleQrisMutasiByAmount(
+  candidateAmounts: number[],
+  sourceNote = "Auto-Mutasi Notifikasi QRIS"
+): Promise<{
+  matched: boolean;
+  bookingCode?: string;
+  orderId?: string;
+  totalIdr?: number;
+  reason?: string;
+}> {
+  const uniqueAmounts = Array.from(
+    new Set(candidateAmounts.filter((n) => Number.isInteger(n) && n >= 1000))
+  );
+  if (uniqueAmounts.length === 0) {
+    return { matched: false, reason: "Tidak ada nominal Rupiah yang terbaca dari notifikasi." };
+  }
+
+  const db = await getDb();
+  const pendingOrders = await db
+    .select()
+    .from(bookingOrders)
+    .where(
+      and(
+        eq(bookingOrders.status, "PENDING_PG"),
+        inArray(bookingOrders.totalIdr, uniqueAmounts)
+      )
+    )
+    .orderBy(desc(bookingOrders.createdAt));
+
+  if (pendingOrders.length === 0) {
+    return {
+      matched: false,
+      reason: `Tidak ditemukan pesanan QRIS aktif dengan nominal ${uniqueAmounts.join(" / ")}.`,
+    };
+  }
+
+  // Pick the newest non-expired matching pending order (or newest matching order if expiry unset)
+  const now = Date.now();
+  const target =
+    pendingOrders.find((o) => !o.pgExpiresAt || o.pgExpiresAt.getTime() > now) ??
+    pendingOrders[0];
+
+  if (!target.pgReference) {
+    return { matched: false, reason: "Pesanan tidak memiliki referensi pembayaran." };
+  }
+
+  const outcome = await processPaymentWebhookEvent({
+    pgReference: target.pgReference,
+    eventStatus: "PAID",
+    grossAmountIdr: target.totalIdr,
+    provider: "QRIS_MUTASI",
+  });
+
+  if (outcome.action === "MARKED_PAID" || outcome.action === "ALREADY_PAID") {
+    await writeAuditLog({
+      actor: { id: null, label: "QRIS_AUTO_MUTASI" },
+      action: "QRIS_MUTASI_MATCHED",
+      entityType: "booking_order",
+      entityId: target.id,
+      after: {
+        bookingCode: target.bookingCode,
+        totalIdr: target.totalIdr,
+        sourceNote: sanitizePlainText(sourceNote, 240),
+      },
+    });
+    return {
+      matched: true,
+      bookingCode: target.bookingCode,
+      orderId: target.id,
+      totalIdr: target.totalIdr,
+    };
+  }
+
+  return {
+    matched: false,
+    bookingCode: target.bookingCode,
+    reason: `Status hasil verifikasi: ${outcome.action}`,
+  };
 }

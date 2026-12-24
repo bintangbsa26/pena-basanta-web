@@ -306,10 +306,7 @@ function AdminOrdersInner() {
                       ) : null}
                     </div>
                     <p className="mt-1.5 text-lg font-bold">
-                      {order.buyerName}{" "}
-                      <span className="text-xs font-normal" style={{ color: "var(--pb-muted)" }}>
-                        ({order.buyerCategory})
-                      </span>
+                      {order.buyerName}
                     </p>
                     <p className="text-xs" style={{ color: "var(--pb-muted)" }}>
                       WA: {order.buyerPhone} · Email: {order.buyerEmail} · Dipesan {formatDateTimeId(order.createdAt)}
@@ -317,13 +314,15 @@ function AdminOrdersInner() {
                     <p className="mt-1 text-sm">
                       {order.quantity} tiket · <strong>{formatIdr(order.totalIdr)}</strong> ·{" "}
                       {formatPaymentMethodLabel(order.paymentMethod)}
-                      {order.supportedShow ? ` · Dukung ${order.supportedShow.className}` : ""}
+                      {order.supportedShow
+                        ? ` · Drama: ${order.supportedShow.className} (${order.supportedShow.title})`
+                        : ""}
                     </p>
                   </div>
 
                   {/* Action Controls */}
                   <div className="flex flex-wrap items-center gap-2">
-                    {order.status === "PENDING_MANUAL" ? (
+                    {(order.status === "PENDING_MANUAL" || order.status === "PENDING_PG") ? (
                       <>
                         {latestProof?.signedUrl ? (
                           <button
@@ -334,7 +333,7 @@ function AdminOrdersInner() {
                             }}
                             className="pb-btn-secondary text-xs"
                           >
-                            Lihat Bukti Privat (5 Menit)
+                            Lihat Bukti Pembayaran
                           </button>
                         ) : null}
                         <button
@@ -356,7 +355,7 @@ function AdminOrdersInner() {
                           onClick={() =>
                             void callOrderAction(order.id, "resolve-late", {
                               resolution: "APPROVE_IF_AVAILABLE",
-                              note: "Diluluskan oleh Super Admin karena kursi masih tersedia",
+                              note: "Diluluskan oleh Admin karena kursi masih tersedia",
                             })
                           }
                           className="pb-btn-primary text-xs"
@@ -387,7 +386,7 @@ function AdminOrdersInner() {
                         disabled={isBusy}
                         onClick={() =>
                           void callOrderAction(order.id, "cancel-restock", {
-                            reason: "Dibatalkan & restock manual oleh Super Admin",
+                            reason: "Dibatalkan & restock manual oleh Admin",
                           })
                         }
                         className="pb-btn-secondary text-xs"

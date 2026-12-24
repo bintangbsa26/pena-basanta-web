@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import crypto from "crypto";
 import {
   createSignedProofQuery,
   generateAccessToken,
@@ -18,13 +17,29 @@ import {
 import {
   encodeLocalChallengeToken,
   issueLocalChallenge,
+  issuePowChallenge,
+  solvePowChallengeSync,
   verifyTurnstileToken,
 } from "@/lib/security/turnstile";
 import { detectImageMagicBytes } from "@/lib/security/private-storage";
 import {
+  createPaymentGatewayInvoice,
+  parseMayarInvoiceStatus,
   signSimulatorWebhookPayload,
   verifyPaymentWebhookSignature,
 } from "@/lib/services/payment-gateway";
+import {
+  buildPlaceholderMerchantQris,
+  extractRupiahAmountsFromText,
+  generateDynamicQris,
+  parseQrisPayload,
+} from "@/lib/services/qris";
+import {
+  buildDefaultManualContacts,
+  normalizePaymentConfig,
+  resolveManualContactsForShows,
+  sanitizePublicPaymentConfig,
+} from "@/lib/services/payment-config";
 import { PALETTE_PRESETS } from "@/types/domain";
 
 describe("Security primitives & WCAG contrast guards", () => {
@@ -126,35 +141,7 @@ describe("Security primitives & WCAG contrast guards", () => {
     expect(detectImageMagicBytes(fakeScript)).toBeNull();
   });
 
-  it("verifies Midtrans SHA-512 and Simulator HMAC webhook signatures", () => {
-    process.env.MIDTRANS_SERVER_KEY = "test-midtrans-secret";
-    const orderId = "PG-PB-1234";
-    const statusCode = "200";
-    const grossAmount = "70000.00";
-    const expectedSig = crypto
-      .createHash("sha512")
-      .update(`${orderId}${statusCode}${grossAmount}${process.env.MIDTRANS_SERVER_KEY}`)
-      .digest("hex");
-
-    const okMidtrans = verifyPaymentWebhookSignature(new Headers(), {
-      order_id: orderId,
-      status_code: statusCode,
-      gross_amount: grossAmount,
-      signature_key: expectedSig,
-      transaction_status: "settlement",
-      fraud_status: "accept",
-    });
-    expect(okMidtrans?.eventStatus).toBe("PAID");
-
-    const badMidtrans = verifyPaymentWebhookSignature(new Headers(), {
-      order_id: orderId,
-      status_code: statusCode,
-      gross_amount: grossAmount,
-      signature_key: "forged-signature",
-      transaction_status: "settlement",
-    });
-    expect(badMidtrans).toBeNull();
-
+  it("verifies Simulator HMAC webhook signatures", () => {
     const simSig = signSimulatorWebhookPayload("PG-SIM-1", "PAID", 35000);
     const okSim = verifyPaymentWebhookSignature(new Headers({ "x-penbas-sim-signature": simSig }), {
       pg_reference: "PG-SIM-1",
@@ -162,6 +149,144 @@ describe("Security primitives & WCAG contrast guards", () => {
       gross_amount_idr: 35000,
     });
     expect(okSim?.eventStatus).toBe("PAID");
-    delete process.env.MIDTRANS_SERVER_KEY;
+
+    const badSim = verifyPaymentWebhookSignature(new Headers({ "x-penbas-sim-signature": "forged" }), {
+      pg_reference: "PG-SIM-1",
+      event_status: "PAID",
+      gross_amount_idr: 35000,
+    });
+    expect(badSim).toBeNull();
+  });
+
+  it("parses EMVCo QRIS, injects exact dynamic amount with valid CRC-16, and fails over between QRIS_STATIC and QRIS_DYNAMIC", async () => {
+    const baseQris = buildPlaceholderMerchantQris("PANITIA PENA BASANTA", "JAKARTA", "ID1026999999999");
+    const parsedBase = parseQrisPayload(baseQris);
+    expect(parsedBase.valid).toBe(true);
+    expect(parsedBase.crcValid).toBe(true);
+    expect(parsedBase.merchantName).toBe("PANITIA PENA BASANTA");
+    expect(parsedBase.pointOfInitiation).toBe("STATIC");
+
+    const dynamicQris = generateDynamicQris(baseQris, 70000);
+    const parsedDyn = parseQrisPayload(dynamicQris);
+    expect(parsedDyn.valid).toBe(true);
+    expect(parsedDyn.pointOfInitiation).toBe("DYNAMIC");
+    expect(parsedDyn.existingAmount).toBe(70000);
+
+    // Failover test: MAYAR enabled WITHOUT API key + QRIS_STATIC without image -> automatically falls over to QRIS_DYNAMIC!
+    const cfg = normalizePaymentConfig({
+      qris_config: {
+        providers_order: ["MAYAR", "QRIS_STATIC", "QRIS_DYNAMIC"],
+        auto_failover_enabled: true,
+        allow_manual_switch: true,
+        mayar_enabled: true,
+        mayar_api_key: "",
+        qris_dynamic_enabled: true,
+        qris_static_payload: baseQris,
+        qris_static_enabled: true,
+        qris_static_image_url: "",
+      },
+    });
+
+    const invoice = await createPaymentGatewayInvoice({
+      orderId: "ord-1",
+      bookingCode: "PB-TEST-QRIS",
+      accessToken: "abcdef0123456789abcdef0123456789",
+      totalIdr: 70000,
+      buyerName: "Pembeli QRIS",
+      buyerEmail: "qris@uji.local",
+      buyerPhone: "6281234567890",
+      productName: "Tiket Reguler",
+      paymentConfig: cfg,
+    });
+
+    expect(invoice.provider).toBe("QRIS_DYNAMIC");
+    expect(invoice.paymentUrl).toContain("/bayar/qris");
+    expect(invoice.qrString).toBe(dynamicQris);
+  });
+
+  it("verifies interactive PoW anti-bot challenge tokens and rejects forged solutions", async () => {
+    const challenge = issuePowChallenge(2);
+    const solvedToken = solvePowChallengeSync(challenge);
+    expect(solvedToken.startsWith("pow.")).toBe(true);
+    expect(await verifyTurnstileToken(solvedToken, "127.0.0.1")).toBe(true);
+
+    // Tamper with signature
+    const tamperedSig = solvedToken.slice(0, -2) + "ff";
+    expect(await verifyTurnstileToken(tamperedSig, "127.0.0.1")).toBe(false);
+
+    // Tamper with counter so PoW prefix fails
+    const parts = solvedToken.split(".");
+    parts[4] = "not-a-valid-counter-999999999";
+    expect(await verifyTurnstileToken(parts.join("."), "127.0.0.1")).toBe(false);
+  });
+
+  it("splits default manual transfer narahubung 3 classes + 2 classes and strips secret keys in public config", () => {
+    const fiveShows = [
+      { id: "s1", className: "Kelas 11-A", title: "Lakon 1" },
+      { id: "s2", className: "Kelas 11-B", title: "Lakon 2" },
+      { id: "s3", className: "Kelas 11-C", title: "Lakon 3" },
+      { id: "s4", className: "Kelas 11-D", title: "Lakon 4" },
+      { id: "s5", className: "Kelas 11-E", title: "Lakon 5" },
+    ];
+    const defaults = buildDefaultManualContacts(fiveShows);
+    expect(defaults.length).toBe(2);
+    expect(defaults[0].assigned_show_ids).toEqual(["s1", "s2", "s3"]);
+    expect(defaults[1].assigned_show_ids).toEqual(["s4", "s5"]);
+
+    const cfg = normalizePaymentConfig(
+      {
+        qris_config: {
+          providers_order: ["MAYAR", "QRIS_DYNAMIC", "QRIS_STATIC"],
+          auto_failover_enabled: true,
+          allow_manual_switch: true,
+          mayar_enabled: true,
+          mayar_is_production: true,
+          mayar_api_key: "SUPER-SECRET-MAYAR-KEY",
+          qris_dynamic_enabled: true,
+          qris_auto_mutasi_enabled: true,
+          qris_mutasi_secret: "SUPER-SECRET-MUTASI",
+          qris_static_enabled: false,
+        },
+        antibot_config: {
+          enabled: true,
+          mode: "AUTO",
+          turnstile_site_key: "0xSITEKEY",
+          turnstile_secret_key: "0xSECRETKEY",
+          challenge_difficulty: 2,
+        },
+      },
+      fiveShows
+    );
+
+    const matchedClass2 = resolveManualContactsForShows(cfg, ["s2"], fiveShows);
+    expect(matchedClass2.map((c) => c.id)).toEqual(["contact-a"]);
+
+    const matchedClass5 = resolveManualContactsForShows(cfg, ["s5"], fiveShows);
+    expect(matchedClass5.map((c) => c.id)).toEqual(["contact-b"]);
+
+    const pub = sanitizePublicPaymentConfig(cfg, fiveShows);
+    expect(pub.qris_config?.mayar_api_key).toBeUndefined();
+    expect(pub.qris_config?.qris_mutasi_secret).toBeUndefined();
+    expect(pub.antibot_config?.turnstile_secret_key).toBeUndefined();
+    expect(pub.qris_config?.mayar_configured).toBe(true);
+    expect(pub.qris_config?.qris_auto_mutasi_ready).toBe(true);
+    expect(pub.antibot_config?.turnstile_configured).toBe(true);
+  });
+
+  it("extracts Indonesian Rupiah amounts from QRIS notification text and parses Mayar.id invoice status", () => {
+    expect(
+      extractRupiahAmountsFromText("GoPay Merchant: Pembayaran QRIS sebesar Rp 35.247 telah diterima")
+    ).toContain(35247);
+    expect(
+      extractRupiahAmountsFromText("DANA Bisnis: Anda menerima Rp70.189,00 dari QRIS")
+    ).toContain(70189);
+    expect(
+      extractRupiahAmountsFromText("BCA Mobile: Transaksi QRIS IDR 105,312.00 berhasil masuk")
+    ).toContain(105312);
+
+    expect(parseMayarInvoiceStatus({ statusCode: 200, data: { status: "paid" } })).toBe("PAID");
+    expect(parseMayarInvoiceStatus({ statusCode: 200, data: { status: "unpaid" } })).toBe("PENDING");
+    expect(parseMayarInvoiceStatus({ statusCode: 200, data: { status: "expired" } })).toBe("EXPIRED");
+    expect(parseMayarInvoiceStatus({ statusCode: 200, data: { status: "closed" } })).toBe("FAILED");
   });
 });

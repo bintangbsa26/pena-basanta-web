@@ -4,12 +4,10 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import QRCode from "qrcode";
 import { m } from "motion/react";
-import { compressImageInBrowser } from "@/lib/client/image-compress";
 import {
   ColorfulBatikRibbon,
   CornerFiligree,
 } from "@/components/nusantara/NusantaraOrnaments";
-import { CLASS_FRAME_ACCENTS } from "@/lib/client/show-display";
 import {
   downloadAkuHadirStoryPng,
   downloadEticketPdf,
@@ -27,14 +25,8 @@ import {
   formatOrderStatusLabel,
   formatPaymentMethodLabel,
 } from "@/lib/format";
+import type { ResolvedManualContact } from "@/lib/services/payment-config";
 import type { EventMeta, OrderStatus, PaymentConfig, RegionThemeKey } from "@/types/domain";
-
-interface ProofRecord {
-  id: string;
-  reviewStatus: string;
-  reviewNote: string | null;
-  uploadedAt: string;
-}
 
 interface TicketViewClientProps {
   order: {
@@ -42,7 +34,6 @@ interface TicketViewClientProps {
     bookingCode: string;
     accessToken: string;
     buyerName: string;
-    buyerCategory: string;
     quantity: number;
     subtotalIdr: number;
     feeIdr: number;
@@ -61,29 +52,25 @@ interface TicketViewClientProps {
       session_names: string[];
     };
   };
-  proofs: ProofRecord[];
-  supportedShow: {
+  selectedDrama: {
     className: string;
     title: string;
     posterUrl: string;
     regionThemeKey: RegionThemeKey;
   } | null;
+  classContacts: ResolvedManualContact[];
   eventMeta: EventMeta;
   paymentConfig: PaymentConfig;
 }
 
 export function TicketViewClient({
   order,
-  proofs: initialProofs,
-  supportedShow,
+  selectedDrama,
+  classContacts,
   eventMeta,
   paymentConfig,
 }: TicketViewClientProps) {
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
-  const [proofs, setProofs] = useState<ProofRecord[]>(initialProofs);
-  const [uploading, setUploading] = useState(false);
-  const [uploadMsg, setUploadMsg] = useState<string | null>(null);
-  const [uploadErr, setUploadErr] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [downloadErr, setDownloadErr] = useState<string | null>(null);
 
@@ -99,59 +86,21 @@ export function TicketViewClient({
     }
   }, [order.bookingCode, order.status]);
 
-  const latestProof = proofs[0] ?? null;
-  const stubAccent = supportedShow
-    ? (CLASS_FRAME_ACCENTS[supportedShow.regionThemeKey]?.accent ?? "var(--pb-gold)")
-    : "var(--pb-gold)";
+  const stubAccent = "var(--pb-gold)";
 
-  async function handleProofUpload(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setUploadErr(null);
-    setUploadMsg(null);
-
-    const form = e.currentTarget;
-    const fileInput = form.elements.namedItem("proofFile") as HTMLInputElement | null;
-    const rawFile = fileInput?.files?.[0];
-    if (!rawFile) {
-      setUploadErr("Pilih foto bukti transfer terlebih dahulu.");
-      return;
-    }
-
-    setUploading(true);
-    try {
-      const compressed = await compressImageInBrowser(rawFile, 480_000);
-      const fd = new FormData();
-      fd.set("accessToken", order.accessToken);
-      fd.set("file", compressed);
-
-      const res = await fetch(`/api/bookings/${encodeURIComponent(order.bookingCode)}/proof`, {
-        method: "POST",
-        body: fd,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setUploadErr(data.error ?? "Gagal mengunggah bukti transfer.");
-      } else {
-        setUploadMsg(data.message ?? "Bukti transfer berhasil diunggah.");
-        if (data.proof) {
-          setProofs((prev) => [
-            {
-              id: data.proof.id,
-              reviewStatus: data.proof.reviewStatus,
-              reviewNote: null,
-              uploadedAt: data.proof.uploadedAt,
-            },
-            ...prev,
-          ]);
-        }
-        form.reset();
-      }
-    } catch (err) {
-      setUploadErr(err instanceof Error ? err.message : "Gagal mengompresi atau mengunggah gambar.");
-    } finally {
-      setUploading(false);
-    }
-  }
+  const activeBankAccounts =
+    (paymentConfig.bank_accounts ?? []).filter((b) => b.is_active).length > 0
+      ? (paymentConfig.bank_accounts ?? []).filter((b) => b.is_active)
+      : [
+          {
+            id: "primary",
+            bank_name: paymentConfig.bank_name,
+            account_number: paymentConfig.bank_account_number,
+            account_holder: paymentConfig.bank_account_holder,
+            note: "",
+            is_active: true,
+          },
+        ];
 
   const downloadPayload = {
     eventName: eventMeta.event_name,
@@ -160,15 +109,17 @@ export function TicketViewClient({
     venueName: eventMeta.venue_name,
     bookingCode: order.bookingCode,
     buyerName: order.buyerName,
-    productName: order.entitlementSnapshot.product_name,
+    productName: selectedDrama
+      ? `${selectedDrama.className} — ${selectedDrama.title}`
+      : order.entitlementSnapshot.product_name,
     quantity: order.quantity,
     totalIdr: order.totalIdr,
     status: order.status,
     sessionNames: order.entitlementSnapshot.session_names,
-    supportedClassName: supportedShow?.className,
-    supportedShowTitle: supportedShow?.title,
-    supportedShowPosterUrl: supportedShow?.posterUrl,
-    regionThemeKey: supportedShow?.regionThemeKey,
+    supportedClassName: selectedDrama?.className,
+    supportedShowTitle: selectedDrama?.title,
+    supportedShowPosterUrl: selectedDrama?.posterUrl,
+    regionThemeKey: selectedDrama?.regionThemeKey,
   };
 
   async function runDownload(kind: "png" | "pdf" | "story") {
@@ -202,9 +153,14 @@ export function TicketViewClient({
       )}`
     : null;
 
+  const isPendingConfirmation =
+    order.status === "PENDING_MANUAL" || order.status === "PENDING_PG";
+
+  const dramaLabel = selectedDrama ? `${selectedDrama.className} — ${selectedDrama.title}` : null;
+
   return (
     <div className="space-y-8 pb-16">
-      {/* Status Banner: Color + Icon + Explicit Text Label (C-4, antislop-human) */}
+      {/* Status Banner */}
       <m.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
@@ -242,11 +198,11 @@ export function TicketViewClient({
             </p>
           ) : order.status === "PENDING_PG" ? (
             <p className="mt-1 text-sm" style={{ color: "var(--pb-text)" }}>
-              Selesaikan pembayaran otomatis sebelum batas waktu berakhir agar kursi tidak kembali ke kuota umum.
+              Selesaikan pembayaran QRIS, lalu konfirmasi bukti bayar langsung ke WhatsApp narahubung kelas di samping (tidak perlu unggah bukti di web).
             </p>
           ) : order.status === "PENDING_MANUAL" ? (
             <p className="mt-1 text-sm" style={{ color: "var(--pb-text)" }}>
-              Transfer sesuai nominal tepat termasuk kode unik (bila ada), lalu unggah foto bukti transfer di bawah agar Super Admin dapat memverifikasi.
+              Transfer sesuai nominal tepat termasuk kode unik (bila ada), lalu kirim bukti transfer langsung ke WhatsApp narahubung kelas di samping agar Admin segera mengonfirmasi pesanan Anda.
             </p>
           ) : order.status === "LATE_PAYMENT_NEEDS_REVIEW" ? (
             <p className="mt-1 text-sm" style={{ color: "var(--pb-text)" }}>
@@ -273,170 +229,183 @@ export function TicketViewClient({
         >
           <ColorfulBatikRibbon />
           <div className="relative p-6 sm:p-8">
-          <CornerFiligree position="tr" color={stubAccent} className="h-9 w-9 opacity-65" />
-          <CornerFiligree position="bl" color={stubAccent} className="h-9 w-9 opacity-50" />
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-5" style={{ borderColor: "var(--pb-border-subtle)" }}>
-            <div>
-              <p className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
-                Kode Booking Resmi
-              </p>
-              <h2
-                id="ticket-card-heading"
-                translate="no"
-                className="mt-1 font-display text-3xl font-bold tracking-wider tabular-nums sm:text-4xl"
-                style={{ color: "var(--pb-text)" }}
+            <CornerFiligree position="tr" color={stubAccent} className="h-9 w-9 opacity-65" />
+            <CornerFiligree position="bl" color={stubAccent} className="h-9 w-9 opacity-50" />
+            <div
+              className="flex flex-wrap items-start justify-between gap-4 border-b pb-5"
+              style={{ borderColor: "var(--pb-border-subtle)" }}
+            >
+              <div>
+                <p className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
+                  Kode Booking Resmi
+                </p>
+                <h2
+                  id="ticket-card-heading"
+                  translate="no"
+                  className="mt-1 font-display text-3xl font-bold tracking-wider tabular-nums sm:text-4xl"
+                  style={{ color: "var(--pb-text)" }}
+                >
+                  {order.bookingCode}
+                </h2>
+              </div>
+              <div
+                className="rounded border px-4 py-2 text-center"
+                style={{ borderColor: "var(--pb-accent)", backgroundColor: "var(--pb-bg)" }}
               >
-                {order.bookingCode}
-              </h2>
+                <span
+                  className="block font-display text-2xl font-bold tabular-nums"
+                  style={{ color: "var(--pb-accent)" }}
+                >
+                  {order.quantity}
+                </span>
+                <span className="text-xs font-semibold">GELANG</span>
+              </div>
             </div>
-            <div className="rounded border px-4 py-2 text-center" style={{ borderColor: "var(--pb-accent)", backgroundColor: "var(--pb-bg)" }}>
-              <span className="block font-display text-2xl font-bold tabular-nums" style={{ color: "var(--pb-accent)" }}>
-                {order.quantity}
-              </span>
-              <span className="text-xs font-semibold">GELANG</span>
-            </div>
-          </div>
 
-          <dl className="mt-5 grid gap-4 text-sm sm:grid-cols-2">
-            <div>
-              <dt className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
-                Nama Pemesan (Terkunci)
-              </dt>
-              <dd className="mt-1 text-base font-bold">{order.buyerName}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
-                Kategori Tiket
-              </dt>
-              <dd className="mt-1 font-semibold">{order.entitlementSnapshot.product_name}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
-                Metode Pembayaran
-              </dt>
-              <dd className="mt-1">{formatPaymentMethodLabel(order.paymentMethod)}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
-                Total Tagihan
-              </dt>
-              <dd className="mt-1 text-base font-bold tabular-nums">{formatIdr(order.totalIdr)}</dd>
-              {order.uniqueCodeIdr > 0 ? (
-                <dd className="text-xs" style={{ color: "var(--pb-muted)" }}>
-                  Termasuk kode unik {formatIdr(order.uniqueCodeIdr)}
-                </dd>
+            <dl className="mt-5 grid gap-4 text-sm sm:grid-cols-2">
+              {selectedDrama ? (
+                <div className="sm:col-span-2">
+                  <dt className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
+                    Pementasan Drama Pilihan
+                  </dt>
+                  <dd className="mt-1 font-display text-lg font-bold">
+                    {selectedDrama.className} — {selectedDrama.title}
+                  </dd>
+                </div>
               ) : null}
-            </div>
-            <div className="sm:col-span-2">
-              <dt className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
-                Sesi Pementasan Tercakup
-              </dt>
-              <dd className="mt-1">{order.entitlementSnapshot.session_names.join(", ")}</dd>
-            </div>
-            {supportedShow ? (
+              <div>
+                <dt className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
+                  Nama Pemesan (Terkunci)
+                </dt>
+                <dd className="mt-1 text-base font-bold">{order.buyerName}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
+                  Kategori Tiket
+                </dt>
+                <dd className="mt-1 font-semibold">{order.entitlementSnapshot.product_name}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
+                  Metode Pembayaran
+                </dt>
+                <dd className="mt-1">{formatPaymentMethodLabel(order.paymentMethod)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
+                  Total Tagihan
+                </dt>
+                <dd className="mt-1 text-base font-bold tabular-nums">{formatIdr(order.totalIdr)}</dd>
+                {order.uniqueCodeIdr > 0 ? (
+                  <dd className="text-xs" style={{ color: "var(--pb-muted)" }}>
+                    Termasuk kode unik {formatIdr(order.uniqueCodeIdr)}
+                  </dd>
+                ) : null}
+              </div>
               <div className="sm:col-span-2">
                 <dt className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
-                  Dukungan Kelas
+                  Sesi Pementasan Tercakup
                 </dt>
-                <dd className="mt-1 font-medium">
-                  {supportedShow.className} ({supportedShow.title})
-                </dd>
+                <dd className="mt-1">{order.entitlementSnapshot.session_names.join(", ")}</dd>
               </div>
-            ) : null}
-          </dl>
+            </dl>
 
-          {/* Mandatory simultaneous wristband exchange reminder */}
-          <div
-            className="mt-6 rounded border p-4 text-xs leading-relaxed"
-            style={{
-              backgroundColor: "var(--pb-bg)",
-              borderColor: "var(--pb-border-subtle)",
-              color: "var(--pb-muted)",
-            }}
-          >
-            <strong style={{ color: "var(--pb-text)" }}>Pengingat Loket Hari-H:</strong> Seluruh{" "}
-            {order.quantity} gelang pada kode booking {order.bookingCode} wajib diambil sekaligus dalam satu waktu. Jangan bagikan tangkapan layar Kode Booking atau QR ini ke media sosial.
-          </div>
+            {/* Mandatory simultaneous wristband exchange reminder */}
+            <div
+              className="mt-6 rounded border p-4 text-xs leading-relaxed"
+              style={{
+                backgroundColor: "var(--pb-bg)",
+                borderColor: "var(--pb-border-subtle)",
+                color: "var(--pb-muted)",
+              }}
+            >
+              <strong style={{ color: "var(--pb-text)" }}>Pengingat Loket Hari-H:</strong> Seluruh{" "}
+              {order.quantity} gelang pada kode booking {order.bookingCode} wajib diambil sekaligus dalam satu waktu. Jangan bagikan tangkapan layar Kode Booking atau QR ini ke media sosial.
+            </div>
 
-          {/* Action buttons per status */}
-          <div className="mt-6 flex flex-wrap gap-3">
-            {order.status === "PENDING_PG" && order.pgPaymentUrl ? (
-              <a
-                href={order.pgPaymentUrl}
-                className="pb-btn-primary text-sm no-underline"
-              >
-                Lanjutkan Pembayaran Otomatis
-              </a>
-            ) : null}
+            {/* Action buttons per status */}
+            <div className="mt-6 flex flex-wrap gap-3">
+              {order.status === "PENDING_PG" && order.pgPaymentUrl ? (
+                <a href={order.pgPaymentUrl} className="pb-btn-primary text-sm no-underline">
+                  {order.pgPaymentUrl.startsWith("/bayar/qris")
+                    ? "Buka Kode QRIS Pembayaran"
+                    : "Lanjutkan Pembayaran QRIS"}
+                </a>
+              ) : null}
 
-            {(order.status === "PAID" || order.status === "REDEEMED" || order.status === "RESERVED_ONSITE") ? (
-              <>
+              {order.status === "PAID" ||
+              order.status === "REDEEMED" ||
+              order.status === "RESERVED_ONSITE" ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={Boolean(downloading)}
+                    onClick={() => void runDownload("png")}
+                    className="pb-btn-primary text-sm"
+                  >
+                    <DownloadGlyph className="h-4 w-4" />
+                    <span>{downloading === "png" ? "Membuat PNG…" : "Unduh E-Ticket (PNG)"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(downloading)}
+                    onClick={() => void runDownload("pdf")}
+                    className="pb-btn-secondary text-sm"
+                  >
+                    <DownloadGlyph className="h-4 w-4" />
+                    <span>{downloading === "pdf" ? "Membuat PDF…" : "Unduh E-Ticket (PDF)"}</span>
+                  </button>
+                </>
+              ) : null}
+
+              {order.status === "PAID" || order.status === "REDEEMED" ? (
                 <button
                   type="button"
                   disabled={Boolean(downloading)}
-                  onClick={() => void runDownload("png")}
-                  className="pb-btn-primary text-sm"
-                >
-                  <DownloadGlyph className="h-4 w-4" />
-                  <span>{downloading === "png" ? "Membuat PNG…" : "Unduh E-Ticket (PNG)"}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(downloading)}
-                  onClick={() => void runDownload("pdf")}
+                  onClick={() => void runDownload("story")}
                   className="pb-btn-secondary text-sm"
                 >
                   <DownloadGlyph className="h-4 w-4" />
-                  <span>{downloading === "pdf" ? "Membuat PDF…" : "Unduh E-Ticket (PDF)"}</span>
+                  <span>
+                    {downloading === "story"
+                      ? "Merender Kartu 9:16…"
+                      : 'Unduh Kartu "Aku Hadir" (IG Story 9:16)'}
+                  </span>
                 </button>
-              </>
-            ) : null}
+              ) : null}
 
-            {(order.status === "PAID" || order.status === "REDEEMED") ? (
-              <button
-                type="button"
-                disabled={Boolean(downloading)}
-                onClick={() => void runDownload("story")}
-                className="pb-btn-secondary text-sm"
-              >
-                <DownloadGlyph className="h-4 w-4" />
-                <span>
-                  {downloading === "story"
-                    ? "Merender Kartu 9:16…"
-                    : 'Unduh Kartu "Aku Hadir" (IG Story 9:16)'}
-                </span>
-              </button>
-            ) : null}
+              {order.status === "LATE_PAYMENT_NEEDS_REVIEW" && waHelpHref ? (
+                <a
+                  href={waHelpHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="pb-btn-primary text-sm no-underline"
+                >
+                  Hubungi Panitia via WhatsApp
+                </a>
+              ) : null}
 
-            {order.status === "LATE_PAYMENT_NEEDS_REVIEW" && waHelpHref ? (
-              <a
-                href={waHelpHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="pb-btn-primary text-sm no-underline"
-              >
-                Hubungi Panitia via WhatsApp
-              </a>
-            ) : null}
+              {order.status === "CANCELLED" ? (
+                <Link href="/pesan" className="pb-btn-primary text-sm no-underline">
+                  Buat Pesanan Baru
+                </Link>
+              ) : null}
+            </div>
 
-            {order.status === "CANCELLED" ? (
-              <Link href="/pesan" className="pb-btn-primary text-sm no-underline">
-                Buat Pesanan Baru
-              </Link>
+            {downloadErr ? (
+              <p role="alert" className="mt-3 text-xs font-semibold" style={{ color: "var(--pb-danger)" }}>
+                {downloadErr}
+              </p>
             ) : null}
-          </div>
-
-          {downloadErr ? (
-            <p role="alert" className="mt-3 text-xs font-semibold" style={{ color: "var(--pb-danger)" }}>
-              {downloadErr}
-            </p>
-          ) : null}
           </div>
         </section>
 
-        {/* Right column: QR shortcut OR Manual Transfer Upload */}
+        {/* Right column: QR shortcut OR Bank Details + Class-Matched WhatsApp Confirmation */}
         <aside className="space-y-6 lg:col-span-5">
-          {qrDataUrl && (order.status === "PAID" || order.status === "REDEEMED" || order.status === "RESERVED_ONSITE") ? (
+          {qrDataUrl &&
+          (order.status === "PAID" ||
+            order.status === "REDEEMED" ||
+            order.status === "RESERVED_ONSITE") ? (
             <div
               className="rounded border p-6 text-center"
               style={{
@@ -463,105 +432,172 @@ export function TicketViewClient({
 
           {order.paymentMethod === "MANUAL_TRANSFER" && order.status === "PENDING_MANUAL" ? (
             <div
-              className="rounded border p-6"
+              className="rounded border p-6 space-y-4"
               style={{
                 backgroundColor: "var(--pb-surface)",
                 borderColor: "var(--pb-border)",
               }}
             >
-              <h3 className="font-display text-xl font-bold">
-                Instruksi &amp; Unggah Bukti Transfer
-              </h3>
-              <dl
-                className="mt-4 space-y-2 rounded border p-4 text-sm"
-                style={{ backgroundColor: "var(--pb-bg)", borderColor: "var(--pb-border-subtle)" }}
-              >
-                <div>
-                  <dt className="text-xs" style={{ color: "var(--pb-muted)" }}>Bank Tujuan</dt>
-                  <dd className="font-semibold">{paymentConfig.bank_name}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs" style={{ color: "var(--pb-muted)" }}>Nomor Rekening</dt>
-                  <dd className="font-bold tabular-nums">{paymentConfig.bank_account_number}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs" style={{ color: "var(--pb-muted)" }}>Atas Nama</dt>
-                  <dd className="font-semibold">{paymentConfig.bank_account_holder}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs" style={{ color: "var(--pb-muted)" }}>Nominal Tepat Transfer</dt>
-                  <dd className="font-display text-xl font-bold tabular-nums" style={{ color: "var(--pb-accent)" }}>
-                    {formatIdr(order.totalIdr)}
-                  </dd>
-                </div>
-              </dl>
+              <div>
+                <h3 className="font-display text-xl font-bold">
+                  Rekening Tujuan Transfer Manual
+                </h3>
+                {paymentConfig.manual_transfer_instructions ? (
+                  <p className="mt-1.5 text-xs leading-relaxed" style={{ color: "var(--pb-muted)" }}>
+                    {paymentConfig.manual_transfer_instructions}
+                  </p>
+                ) : null}
+              </div>
 
-              {latestProof ? (
+              <div className="space-y-2.5">
+                {activeBankAccounts.map((bank) => (
+                  <dl
+                    key={bank.id}
+                    className="space-y-1.5 rounded border p-3.5 text-sm"
+                    style={{
+                      backgroundColor: "var(--pb-bg)",
+                      borderColor: "var(--pb-border-subtle)",
+                    }}
+                  >
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-xs" style={{ color: "var(--pb-muted)" }}>
+                        Bank Tujuan
+                      </dt>
+                      <dd className="font-semibold">{bank.bank_name}</dd>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-xs" style={{ color: "var(--pb-muted)" }}>
+                        Nomor Rekening
+                      </dt>
+                      <dd className="font-bold tabular-nums">{bank.account_number}</dd>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-xs" style={{ color: "var(--pb-muted)" }}>
+                        Atas Nama
+                      </dt>
+                      <dd className="font-semibold">{bank.account_holder}</dd>
+                    </div>
+                    {bank.note ? (
+                      <p className="text-xs" style={{ color: "var(--pb-muted)" }}>
+                        {bank.note}
+                      </p>
+                    ) : null}
+                  </dl>
+                ))}
+
                 <div
-                  className="mt-4 rounded border p-3.5 text-xs"
+                  className="rounded border p-3.5 text-center"
                   style={{
-                    backgroundColor:
-                      latestProof.reviewStatus === "REJECTED"
-                        ? "var(--pb-danger-bg)"
-                        : "var(--pb-info-bg)",
-                    borderColor:
-                      latestProof.reviewStatus === "REJECTED"
-                        ? "var(--pb-danger)"
-                        : "var(--pb-info)",
-                    color:
-                      latestProof.reviewStatus === "REJECTED"
-                        ? "var(--pb-danger)"
-                        : "var(--pb-info)",
+                    backgroundColor: "var(--pb-bg)",
+                    borderColor: "var(--pb-accent)",
                   }}
                 >
-                  <p className="font-bold">
-                    Status Bukti Terakhir:{" "}
-                    {latestProof.reviewStatus === "PENDING"
-                      ? "Menunggu Pemeriksaan Super Admin"
-                      : latestProof.reviewStatus === "REJECTED"
-                        ? "Ditolak: Mohon Unggah Ulang"
-                        : "Disetujui"}
+                  <p className="text-xs font-semibold" style={{ color: "var(--pb-muted)" }}>
+                    Nominal Tepat Transfer
                   </p>
-                  <p className="mt-1">Diunggah: {formatDateTimeId(latestProof.uploadedAt)}</p>
-                  {latestProof.reviewNote ? (
-                    <p className="mt-1 font-semibold">Catatan Panitia: {latestProof.reviewNote}</p>
-                  ) : null}
-                </div>
-              ) : null}
-
-              <form onSubmit={handleProofUpload} className="mt-4 space-y-3">
-                <div>
-                  <label htmlFor="proof-file-input" className="mb-1.5 block text-sm font-semibold">
-                    {latestProof ? "Unggah Bukti Transfer Baru" : "Unggah Foto Bukti Transfer"}
-                  </label>
-                  <input
-                    id="proof-file-input"
-                    name="proofFile"
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    required
-                    className="pb-input text-xs"
-                  />
-                  <p className="mt-1 text-xs" style={{ color: "var(--pb-muted)" }}>
-                    Gambar otomatis dikompresi di browser (&lt; 500 KB) dan disimpan di penyimpanan privat terenkripsi akses.
+                  <p
+                    className="mt-0.5 font-display text-2xl font-bold tabular-nums"
+                    style={{ color: "var(--pb-accent)" }}
+                  >
+                    {formatIdr(order.totalIdr)}
                   </p>
                 </div>
+              </div>
+            </div>
+          ) : null}
 
-                {uploadErr ? (
-                  <p role="alert" className="text-xs font-semibold" style={{ color: "var(--pb-danger)" }}>
-                    {uploadErr}
-                  </p>
-                ) : null}
-                {uploadMsg ? (
-                  <p role="status" className="text-xs font-semibold" style={{ color: "var(--pb-success)" }}>
-                    {uploadMsg}
-                  </p>
-                ) : null}
+          {/* Class-Matched WhatsApp Confirmation Card for BOTH Manual Transfer AND QRIS */}
+          {isPendingConfirmation && classContacts.length > 0 ? (
+            <div
+              className="rounded-xl border-2 p-6 space-y-4"
+              style={{
+                backgroundColor: "var(--pb-surface)",
+                borderColor: "var(--pb-accent)",
+              }}
+            >
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--pb-accent)" }}>
+                  Konfirmasi via WhatsApp (Tanpa Unggah di Web)
+                </p>
+                <h3 className="mt-1 font-display text-xl font-bold">
+                  Hubungi Narahubung {selectedDrama ? selectedDrama.className : "Kelas"}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--pb-muted)" }}>
+                  Setelah selesai melakukan pembayaran{" "}
+                  <strong>{order.paymentMethod === "PG_AUTO" ? "QRIS" : "Transfer Bank Manual"}</strong>, langsung kirim bukti pembayaran ke WhatsApp narahubung kelas di bawah agar Admin segera memverifikasi dan mengaktifkan E-Ticket Anda.
+                </p>
+              </div>
 
-                <button type="submit" disabled={uploading} className="pb-btn-primary w-full text-sm">
-                  {uploading ? "Mengompresi & Mengunggah…" : "Kirim Bukti Transfer"}
-                </button>
-              </form>
+              <div className="space-y-3">
+                {classContacts.map((contact) => {
+                  const waNum = contact.whatsapp.replace(/\D/g, "");
+                  const payLabel =
+                    order.paymentMethod === "PG_AUTO" ? "QRIS" : "Transfer Bank Manual";
+                  const msg = encodeURIComponent(
+                    `Halo ${contact.name}, saya ingin konfirmasi pembayaran ${payLabel} untuk pesanan tiket ${eventMeta.event_name}:\n` +
+                      `Kode Booking: ${order.bookingCode}\n` +
+                      `Nama Pemesan: ${order.buyerName}` +
+                      (dramaLabel ? `\nDrama: ${dramaLabel}` : "") +
+                      `\nJumlah Tiket: ${order.quantity} tiket\n` +
+                      `Total Bayar: ${formatIdr(order.totalIdr)}\n\n` +
+                      `Berikut saya lampirkan bukti pembayarannya.`
+                  );
+                  return (
+                    <div
+                      key={contact.id}
+                      className="rounded-lg border p-4 space-y-2"
+                      style={{
+                        backgroundColor: "var(--pb-bg)",
+                        borderColor: "var(--pb-border-subtle)",
+                      }}
+                    >
+                      <div>
+                        <p className="text-sm font-bold" style={{ color: "var(--pb-text)" }}>
+                          {contact.name}
+                        </p>
+                        <p className="text-xs" style={{ color: "var(--pb-muted)" }}>
+                          {contact.role_label}
+                        </p>
+                      </div>
+
+                      {contact.assignedClassNames.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {contact.assignedClassNames.map((cls) => (
+                            <span
+                              key={cls}
+                              className="rounded border px-2 py-0.5 text-[11px] font-semibold"
+                              style={{
+                                borderColor: "var(--pb-border-subtle)",
+                                backgroundColor: "var(--pb-surface)",
+                                color: "var(--pb-text)",
+                              }}
+                            >
+                              {cls}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      {contact.note ? (
+                        <p className="text-xs" style={{ color: "var(--pb-muted)" }}>
+                          {contact.note}
+                        </p>
+                      ) : null}
+
+                      {waNum ? (
+                        <a
+                          href={`https://wa.me/${waNum}?text=${msg}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="pb-btn-primary mt-1 w-full text-sm no-underline"
+                        >
+                          Konfirmasi &amp; Kirim Bukti via WhatsApp
+                        </a>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           ) : null}
         </aside>

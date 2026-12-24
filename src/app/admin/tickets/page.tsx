@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { AlertTriGlyph, CheckSealGlyph } from "@/components/icons/StageIcons";
 import { formatIdr } from "@/lib/format";
-import type { MdrMode, PaymentConfig, SkuType } from "@/types/domain";
+import type { SkuType } from "@/types/domain";
 
 interface SessionItem {
   id: string;
@@ -39,7 +40,6 @@ export default function AdminTicketsPage() {
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [shows, setShows] = useState<ShowOption[]>([]);
-  const [paymentConfig, setPaymentConfig] = useState<PaymentConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -70,7 +70,6 @@ export default function AdminTicketsPage() {
       setSessions(data.sessions ?? []);
       setProducts(data.products ?? []);
       setShows(data.shows ?? []);
-      setPaymentConfig(data.paymentConfig ?? null);
       if ((data.sessions ?? []).length > 0 && newProdSessions.length === 0) {
         setNewProdSessions([data.sessions[0].id]);
       }
@@ -84,28 +83,6 @@ export default function AdminTicketsPage() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  async function savePaymentConfig(e: React.FormEvent) {
-    e.preventDefault();
-    if (!paymentConfig) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await fetch("/api/admin/tickets", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: "payment_config", paymentConfig }),
-      });
-      const data = await res.json();
-      if (!res.ok) setError(data.error ?? "Gagal menyimpan pengaturan pembayaran.");
-      else setNotice("Pengaturan 3 jalur bayar, cap kuota Bayar di Sekolah, dan MDR berhasil disimpan.");
-    } catch {
-      setError("Koneksi terputus.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function updateSessionCapacity(sess: SessionItem, nextCap: number) {
     setBusy(true);
@@ -231,17 +208,22 @@ export default function AdminTicketsPage() {
     }
   }
 
-  if (loading || !paymentConfig) {
-    return <p className="text-sm" style={{ color: "var(--pb-muted)" }}>Memuat konfigurasi tiket dan pembayaran…</p>;
+  if (loading) {
+    return <p className="text-sm" style={{ color: "var(--pb-muted)" }}>Memuat konfigurasi tiket dan kapasitas sesi…</p>;
   }
 
   return (
     <div className="space-y-8 pb-16">
-      <div className="border-b pb-4" style={{ borderColor: "var(--pb-border-subtle)" }}>
-        <h1 className="font-display text-3xl font-bold">Manajemen Tiket, Sesi &amp; Pembayaran</h1>
-        <p className="mt-1 text-sm" style={{ color: "var(--pb-muted)" }}>
-          Kapasitas fisik panggung dipisahkan dari kemasan produk tiket agar Anda bebas mengubah skema (All-Access, Per-Kelas, Bundling, Multi-Batch) tanpa merusak tiket yang sudah terbit.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-4" style={{ borderColor: "var(--pb-border-subtle)" }}>
+        <div>
+          <h1 className="font-display text-3xl font-bold">Manajemen Tiket &amp; Kuota Sesi</h1>
+          <p className="mt-1 text-sm" style={{ color: "var(--pb-muted)" }}>
+            Atur kapasitas fisik panggung, daftar produk tiket, harga, dan kuota batch. Pengaturan QRIS, rekening bank, narahubung, dan anti-bot kini tersedia khusus di menu Sistem Pembayaran.
+          </p>
+        </div>
+        <Link href="/admin/payment" className="pb-btn-primary text-xs no-underline">
+          Buka Pengaturan Sistem Pembayaran
+        </Link>
       </div>
 
       {error ? (
@@ -258,168 +240,9 @@ export default function AdminTicketsPage() {
         </div>
       ) : null}
 
-      {/* 1. Payment Config (3 Channels, Onsite Cap %, MDR, Rekening) */}
-      <form onSubmit={savePaymentConfig} className="rounded border p-6 space-y-5" style={{ backgroundColor: "var(--pb-surface)", borderColor: "var(--pb-border-subtle)" }}>
-        <h2 className="font-display text-2xl font-bold">1. Pengaturan 3 Jalur Pembayaran &amp; Cap Kuota</h2>
-
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="flex items-center gap-2.5 rounded border p-3 text-sm font-semibold" style={{ borderColor: "var(--pb-border-subtle)", backgroundColor: "var(--pb-bg)" }}>
-            <input
-              type="checkbox"
-              checked={paymentConfig.pg_auto_enabled}
-              onChange={(e) => setPaymentConfig({ ...paymentConfig, pg_auto_enabled: e.target.checked })}
-              className="h-5 w-5"
-            />
-            <span>Otomatis (QRIS / VA PG)</span>
-          </label>
-          <label className="flex items-center gap-2.5 rounded border p-3 text-sm font-semibold" style={{ borderColor: "var(--pb-border-subtle)", backgroundColor: "var(--pb-bg)" }}>
-            <input
-              type="checkbox"
-              checked={paymentConfig.manual_transfer_enabled}
-              onChange={(e) => setPaymentConfig({ ...paymentConfig, manual_transfer_enabled: e.target.checked })}
-              className="h-5 w-5"
-            />
-            <span>Transfer Bank Manual</span>
-          </label>
-          <label className="flex items-center gap-2.5 rounded border p-3 text-sm font-semibold" style={{ borderColor: "var(--pb-border-subtle)", backgroundColor: "var(--pb-bg)" }}>
-            <input
-              type="checkbox"
-              checked={paymentConfig.pay_at_school_enabled}
-              onChange={(e) => setPaymentConfig({ ...paymentConfig, pay_at_school_enabled: e.target.checked })}
-              className="h-5 w-5"
-            />
-            <span>Bayar di Sekolah</span>
-          </label>
-          <label className="flex items-center gap-2.5 rounded border p-3 text-sm font-semibold" style={{ borderColor: "var(--pb-border-subtle)", backgroundColor: "var(--pb-bg)" }}>
-            <input
-              type="checkbox"
-              checked={paymentConfig.show_barometer}
-              onChange={(e) => setPaymentConfig({ ...paymentConfig, show_barometer: e.target.checked })}
-              className="h-5 w-5"
-            />
-            <span>Tampilkan Barometer Publik</span>
-          </label>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <label htmlFor="cfg-cap" className="mb-1 block text-xs font-semibold">
-              Cap Kuota Bayar di Sekolah (% dari kapasitas)
-            </label>
-            <input
-              id="cfg-cap"
-              type="number"
-              min={0}
-              max={100}
-              value={paymentConfig.onsite_cap_percent}
-              onChange={(e) =>
-                setPaymentConfig({ ...paymentConfig, onsite_cap_percent: Number(e.target.value) })
-              }
-              className="pb-input text-sm tabular-nums"
-            />
-          </div>
-          <div>
-            <label htmlFor="cfg-mdr-mode" className="mb-1 block text-xs font-semibold">Pembebanan Biaya MDR PG</label>
-            <select
-              id="cfg-mdr-mode"
-              value={paymentConfig.mdr_mode}
-              onChange={(e) => setPaymentConfig({ ...paymentConfig, mdr_mode: e.target.value as MdrMode })}
-              className="pb-input text-sm"
-            >
-              <option value="BUYER_PAYS">Dibebankan ke Pembeli (Transparan)</option>
-              <option value="ORGANIZER_PAYS">Ditanggung Panitia</option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor="cfg-mdr-pct" className="mb-1 block text-xs font-semibold">Tarif MDR (%)</label>
-            <input
-              id="cfg-mdr-pct"
-              type="number"
-              step="0.1"
-              min={0}
-              max={15}
-              value={paymentConfig.mdr_percent}
-              onChange={(e) => setPaymentConfig({ ...paymentConfig, mdr_percent: Number(e.target.value) })}
-              className="pb-input text-sm tabular-nums"
-            />
-          </div>
-          <div>
-            <label htmlFor="cfg-mdr-fix" className="mb-1 block text-xs font-semibold">Biaya Tetap PG (IDR)</label>
-            <input
-              id="cfg-mdr-fix"
-              type="number"
-              min={0}
-              value={paymentConfig.mdr_fixed_idr}
-              onChange={(e) => setPaymentConfig({ ...paymentConfig, mdr_fixed_idr: Number(e.target.value) })}
-              className="pb-input text-sm tabular-nums"
-            />
-          </div>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div>
-            <label htmlFor="cfg-bank" className="mb-1 block text-xs font-semibold">Nama Bank Transfer Manual</label>
-            <input
-              id="cfg-bank"
-              value={paymentConfig.bank_name}
-              onChange={(e) => setPaymentConfig({ ...paymentConfig, bank_name: e.target.value })}
-              className="pb-input text-sm"
-            />
-          </div>
-          <div>
-            <label htmlFor="cfg-norek" className="mb-1 block text-xs font-semibold">Nomor Rekening</label>
-            <input
-              id="cfg-norek"
-              value={paymentConfig.bank_account_number}
-              onChange={(e) => setPaymentConfig({ ...paymentConfig, bank_account_number: e.target.value })}
-              className="pb-input text-sm tabular-nums"
-            />
-          </div>
-          <div>
-            <label htmlFor="cfg-holder" className="mb-1 block text-xs font-semibold">Atas Nama Rekening</label>
-            <input
-              id="cfg-holder"
-              value={paymentConfig.bank_account_holder}
-              onChange={(e) => setPaymentConfig({ ...paymentConfig, bank_account_holder: e.target.value })}
-              className="pb-input text-sm"
-            />
-          </div>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor="cfg-onsite-info" className="mb-1 block text-xs font-semibold">
-              Instruksi Lokasi &amp; Jam Bayar di Sekolah
-            </label>
-            <textarea
-              id="cfg-onsite-info"
-              rows={2}
-              value={paymentConfig.pay_at_school_info}
-              onChange={(e) => setPaymentConfig({ ...paymentConfig, pay_at_school_info: e.target.value })}
-              className="pb-input text-sm"
-            />
-          </div>
-          <div className="flex items-center">
-            <label className="flex items-center gap-2.5 text-sm font-semibold">
-              <input
-                type="checkbox"
-                checked={paymentConfig.unique_code_enabled}
-                onChange={(e) => setPaymentConfig({ ...paymentConfig, unique_code_enabled: e.target.checked })}
-                className="h-5 w-5"
-              />
-              <span>Tambahkan kode unik 3 digit pada Transfer Manual</span>
-            </label>
-          </div>
-        </div>
-
-        <button type="submit" disabled={busy} className="pb-btn-primary text-sm">
-          {busy ? "Menyimpan…" : "Simpan Pengaturan Pembayaran"}
-        </button>
-      </form>
-
-      {/* 2. Kapasitas Fisik Sesi Pertunjukan */}
+      {/* 1. Kapasitas Fisik Sesi Pertunjukan */}
       <section className="rounded border p-6 space-y-4" style={{ backgroundColor: "var(--pb-surface)", borderColor: "var(--pb-border-subtle)" }}>
-        <h2 className="font-display text-2xl font-bold">2. Kapasitas Fisik Sesi Panggung (show_sessions)</h2>
+        <h2 className="font-display text-2xl font-bold">1. Kapasitas Fisik Sesi Panggung</h2>
 
         <div className="space-y-3">
           {sessions.map((s) => (
@@ -496,9 +319,9 @@ export default function AdminTicketsPage() {
         </form>
       </section>
 
-      {/* 3. Kemasan Produk Tiket (All-Access / Single Show / Bundle / Batch) */}
+      {/* 2. Kemasan Produk Tiket (All-Access / Single Show / Bundle / Batch) */}
       <section className="rounded border p-6 space-y-5" style={{ backgroundColor: "var(--pb-surface)", borderColor: "var(--pb-border-subtle)" }}>
-        <h2 className="font-display text-2xl font-bold">3. Produk &amp; Batch Harga Tiket (ticket_products)</h2>
+        <h2 className="font-display text-2xl font-bold">2. Produk &amp; Batch Harga Tiket</h2>
 
         <div className="space-y-3">
           {products.map((p) => (

@@ -34,14 +34,14 @@ export default async function PrivacyPage() {
               <section>
                 <h2 className="font-display text-xl font-bold">1. Data yang dikumpulkan</h2>
                 <p className="mt-2 text-sm" style={{ color: "var(--pb-muted)" }}>
-                  Saat memesan tiket tanpa akun (Guest Checkout), kami hanya mengumpulkan Nama Lengkap Pemesan, Nomor WhatsApp, Alamat Email, Kategori Penonton, serta bukti transfer khusus jalur Transfer Bank Manual. Data ini hanya dipakai untuk menerbitkan E-Ticket, memverifikasi pembayaran, dan validasi penukaran gelang di loket Hari-H.
+                  Saat memesan tiket tanpa akun (Guest Checkout), kami hanya mengumpulkan Nama Lengkap Pemesan, Nomor WhatsApp, Alamat Email, serta pilihan pementasan drama. Data ini hanya dipakai untuk menerbitkan E-Ticket, memverifikasi pembayaran bersama narahubung kelas via WhatsApp, dan validasi penukaran gelang di loket Hari-H.
                 </p>
               </section>
 
               <section>
                 <h2 className="font-display text-xl font-bold">2. Perlindungan bukti transfer dan akses tiket</h2>
                 <p className="mt-2 text-sm" style={{ color: "var(--pb-muted)" }}>
-                  Foto bukti transfer tidak pernah diletakkan di direktori publik. File disimpan di penyimpanan privat terisolasi dan hanya dapat dilihat oleh Super Admin melalui tautan bertanda tangan kriptografi berumur 5 menit. Pelacakan mandiri di halaman Cek Tiket memerlukan kecocokan Kode Booking acak beserta 4 digit terakhir nomor WhatsApp atau alamat email Anda.
+                  Foto bukti pembayaran yang Anda unggah disimpan dengan aman di ruang penyimpanan pribadi panitia yang tidak dapat diakses publik, dan hanya dapat dilihat oleh Admin untuk keperluan verifikasi pesanan. Pelacakan mandiri di halaman Cek Tiket memerlukan kecocokan Kode Booking beserta 4 digit terakhir nomor WhatsApp atau alamat email Anda.
                 </p>
               </section>
 

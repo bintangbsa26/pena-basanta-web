@@ -22,15 +22,16 @@ export const metadata = {
 export default async function PesanPage({
   searchParams,
 }: {
-  searchParams: Promise<{ kelas?: string }>;
+  searchParams: Promise<{ drama?: string; kelas?: string }>;
 }) {
   const sp = await searchParams;
   const bundle = await getPublicSiteBundle();
   const { settings, shows } = bundle;
   const { eventPhase, eventMeta, themeTokens } = settings;
 
-  const matchedShow = sp.kelas
-    ? shows.find((s) => s.slug.toLowerCase() === sp.kelas?.toLowerCase())
+  const querySlug = (sp.drama || sp.kelas || "").toLowerCase();
+  const matchedShow = querySlug
+    ? shows.find((s) => s.slug.toLowerCase() === querySlug)
     : null;
 
   return (
@@ -104,7 +105,7 @@ export default async function PesanPage({
                   durationLabel: s.durationLabel,
                   regionThemeKey: s.regionThemeKey,
                 }))}
-                initialSupportedShowId={matchedShow?.id ?? null}
+                initialSelectedShowId={matchedShow?.id ?? null}
               />
             )}
           </div>

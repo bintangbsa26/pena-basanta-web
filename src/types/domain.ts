@@ -20,6 +20,67 @@ export type OrderStatus =
 export type ProofReviewStatus = "PENDING" | "APPROVED" | "REJECTED";
 export type UserRole = "SUPER_ADMIN" | "LOKET_STAFF";
 export type MdrMode = "BUYER_PAYS" | "ORGANIZER_PAYS";
+export type QrisProviderId = "MAYAR" | "QRIS_DYNAMIC" | "QRIS_STATIC";
+export type AntiBotMode = "AUTO" | "CLOUDFLARE_TURNSTILE" | "BUILTIN_CHALLENGE";
+
+export interface BankAccountItem {
+  id: string;
+  bank_name: string;
+  account_number: string;
+  account_holder: string;
+  note?: string;
+  is_active: boolean;
+}
+
+export interface ManualTransferContact {
+  id: string;
+  name: string;
+  role_label: string;
+  whatsapp: string;
+  assigned_show_ids: string[];
+  is_default: boolean;
+  is_active: boolean;
+  note?: string;
+}
+
+export interface QrisConfig {
+  providers_order: QrisProviderId[];
+  auto_failover_enabled: boolean;
+  allow_manual_switch: boolean;
+  // Auto-Verifikasi #1: Mayar.id (Akun Perorangan KTP, Tanpa PT/CV, Sandbox gratis di mayar.io)
+  mayar_enabled?: boolean;
+  mayar_is_production?: boolean;
+  mayar_api_key?: string;
+  // Direct QRIS Dinamis EMVCo (nominal terkunci otomatis di QR)
+  qris_dynamic_enabled: boolean;
+  qris_static_payload?: string;
+  qris_merchant_name?: string;
+  qris_merchant_city?: string;
+  qris_nmid?: string;
+  // Auto-Verifikasi #2: Notifikasi HP Android (0% biaya, semua QRIS pribadi/sekolah)
+  qris_auto_mutasi_enabled?: boolean;
+  qris_mutasi_secret?: string;
+  qris_unique_code_enabled?: boolean;
+  // Direct QRIS Statis Gambar (Cadangan)
+  qris_static_enabled: boolean;
+  qris_static_image_url?: string;
+  qris_instructions?: string;
+  // Safe public indicators (populated by sanitizer)
+  mayar_configured?: boolean;
+  qris_dynamic_ready?: boolean;
+  qris_static_ready?: boolean;
+  qris_auto_mutasi_ready?: boolean;
+}
+
+export interface AntiBotConfig {
+  enabled: boolean;
+  mode: AntiBotMode;
+  turnstile_site_key?: string;
+  turnstile_secret_key?: string;
+  challenge_difficulty: number;
+  // Safe public indicator
+  turnstile_configured?: boolean;
+}
 
 export interface ThemeTokens {
   palette_preset: PalettePresetKey;
@@ -42,7 +103,14 @@ export interface PaymentConfig {
   pg_auto_enabled: boolean;
   manual_transfer_enabled: boolean;
   pay_at_school_enabled: boolean;
+  default_payment_method?: PaymentMethod;
+  checkout_payment_note?: string;
+  qris_expiry_minutes?: number;
+  manual_transfer_deadline_hours?: number;
+  manual_transfer_instructions?: string;
   onsite_cap_percent: number;
+  onsite_max_unpaid_per_wa?: number;
+  onsite_deadline_note?: string;
   mdr_mode: MdrMode;
   mdr_percent: number;
   mdr_fixed_idr: number;
@@ -50,6 +118,10 @@ export interface PaymentConfig {
   bank_name: string;
   bank_account_number: string;
   bank_account_holder: string;
+  bank_accounts?: BankAccountItem[];
+  manual_transfer_contacts?: ManualTransferContact[];
+  qris_config?: QrisConfig;
+  antibot_config?: AntiBotConfig;
   pay_at_school_info: string;
   show_barometer: boolean;
   archive_started_at: string | null;
@@ -98,6 +170,13 @@ export interface EntitlementSnapshot {
   session_ids: string[];
   session_names: string[];
   rules_version: string;
+  selected_show_id?: string | null;
+  selected_class_name?: string | null;
+  selected_show_title?: string | null;
+  qris_provider?: QrisProviderId;
+  qris_payload?: string;
+  qris_auto_verify?: boolean;
+  mayar_invoice_id?: string;
 }
 
 export interface SectionContent {

@@ -15,7 +15,8 @@ import {
 } from "@/components/nusantara/NusantaraOrnaments";
 import { AlertTriGlyph, CheckSealGlyph, TicketGlyph } from "@/components/icons/StageIcons";
 import { formatIdr } from "@/lib/format";
-import type { BuyerCategory, PaymentConfig, PaymentMethod, RegionThemeKey } from "@/types/domain";
+import { resolveManualContactsForShows } from "@/lib/services/payment-config";
+import type { PaymentConfig, PaymentMethod, RegionThemeKey } from "@/types/domain";
 
 const REGION_CSS_VARS: Record<RegionThemeKey, { accent: string; soft: string }> = {
   soga: { accent: "var(--pb-soga)", soft: "var(--pb-soga-soft)" },
@@ -37,31 +38,60 @@ interface CatalogProduct {
   onsiteRemainingQuota: number;
   isSoldOut: boolean;
   isLowStock: boolean;
-  sessions: Array<{ id: string; sessionName: string }>;
+  sessions: Array<{ id: string; showId?: string | null; sessionName: string }>;
+}
+
+interface PowChallengeData {
+  mode: "pow_challenge";
+  nonce: string;
+  issuedAt: number;
+  difficulty: number;
+  signature: string;
 }
 
 interface BookingFlowClientProps {
   shows: PreviewShowItem[];
-  initialSupportedShowId: string | null;
+  initialSelectedShowId?: string | null;
 }
 
-const DRAFT_KEY = "penbas_checkout_draft_v1";
+const DRAFT_KEY = "penbas_checkout_draft_v3";
 const DRAFT_TTL_MS = 30 * 60 * 1000;
 
 interface CheckoutDraft {
   savedAt: number;
+  selectedShowId: string;
   buyerName: string;
   buyerPhone: string;
   buyerEmail: string;
-  buyerCategory: BuyerCategory;
   quantity: number;
   paymentMethod: PaymentMethod;
-  supportedShowId: string;
+}
+
+async function solveBrowserPowChallenge(challenge: PowChallengeData): Promise<string> {
+  const prefix = "0".repeat(Math.max(1, Math.min(4, challenge.difficulty)));
+  const encoder = new TextEncoder();
+
+  for (let counter = 0; counter < 500_000; counter++) {
+    const raw = encoder.encode(`${challenge.nonce}:${challenge.issuedAt}:${counter}`);
+    const digest = await crypto.subtle.digest("SHA-256", raw);
+    const bytes = new Uint8Array(digest);
+    let hex = "";
+    for (let i = 0; i < Math.ceil(prefix.length / 2) + 1; i++) {
+      hex += bytes[i].toString(16).padStart(2, "0");
+    }
+    if (hex.startsWith(prefix)) {
+      return `pow.${challenge.nonce}.${challenge.issuedAt}.${challenge.difficulty}.${counter}.${challenge.signature}`;
+    }
+    if (counter % 250 === 0) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+  throw new Error("Verifikasi keamanan tidak selesai. Coba ulangi.");
 }
 
 export function BookingFlowClient({
   shows,
-  initialSupportedShowId,
+  initialSelectedShowId = null,
 }: BookingFlowClientProps) {
   const router = useRouter();
 
@@ -75,22 +105,28 @@ export function BookingFlowClient({
   const [previewShow, setPreviewShow] = useState<PreviewShowItem | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  // Checkout state
+  // Checkout state (drama selection + guest buyer info, no Kategori Penonton)
+  const [selectedShowId, setSelectedShowId] = useState<string>(
+    initialSelectedShowId ?? shows[0]?.id ?? ""
+  );
   const [selectedProductId, setSelectedProductId] = useState<string>("");
   const [quantity, setQuantity] = useState<number>(1);
   const [buyerName, setBuyerName] = useState("");
   const [buyerPhone, setBuyerPhone] = useState("");
   const [buyerEmail, setBuyerEmail] = useState("");
-  const [buyerCategory, setBuyerCategory] = useState<BuyerCategory>("SISWA");
-  const [supportedShowId, setSupportedShowId] = useState<string>(initialSupportedShowId ?? "");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("PG_AUTO");
   const [agreedRules, setAgreedRules] = useState(false);
+  const [websiteTrap, setWebsiteTrap] = useState("");
 
-  // Turnstile anti-bot state
-  const [turnstileMode, setTurnstileMode] = useState<"cloudflare" | "local_hmac" | null>(null);
-  const [turnstileToken, setTurnstileToken] = useState<string>("");
-  const [localVerified, setLocalVerified] = useState(false);
+  // Anti-bot verification state (Cloudflare Turnstile + automatic interactive PoW fallback)
+  const [antibotMode, setAntibotMode] = useState<
+    "cloudflare" | "pow_challenge" | "disabled" | null
+  >(null);
   const [turnstileSiteKey, setTurnstileSiteKey] = useState<string>("");
+  const [powChallenge, setPowChallenge] = useState<PowChallengeData | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string>("");
+  const [verifyingHuman, setVerifyingHuman] = useState(false);
+  const [humanVerified, setHumanVerified] = useState(false);
   const cfWidgetRef = useRef<HTMLDivElement>(null);
 
   // Validation & submit states
@@ -118,9 +154,18 @@ export function BookingFlowClient({
         }
         const cfg: PaymentConfig | null = data.paymentConfig ?? null;
         if (cfg) {
-          if (cfg.pg_auto_enabled) setPaymentMethod("PG_AUTO");
-          else if (cfg.manual_transfer_enabled) setPaymentMethod("MANUAL_TRANSFER");
-          else if (cfg.pay_at_school_enabled) setPaymentMethod("PAY_AT_SCHOOL");
+          const pref = cfg.default_payment_method;
+          if (pref === "MANUAL_TRANSFER" && cfg.manual_transfer_enabled) {
+            setPaymentMethod("MANUAL_TRANSFER");
+          } else if (pref === "PAY_AT_SCHOOL" && cfg.pay_at_school_enabled) {
+            setPaymentMethod("PAY_AT_SCHOOL");
+          } else if (cfg.pg_auto_enabled) {
+            setPaymentMethod("PG_AUTO");
+          } else if (cfg.manual_transfer_enabled) {
+            setPaymentMethod("MANUAL_TRANSFER");
+          } else if (cfg.pay_at_school_enabled) {
+            setPaymentMethod("PAY_AT_SCHOOL");
+          }
         }
       }
     } catch {
@@ -130,16 +175,24 @@ export function BookingFlowClient({
     }
   }, []);
 
-  const loadTurnstileChallenge = useCallback(async () => {
+  const loadAntibotChallenge = useCallback(async () => {
+    setHumanVerified(false);
+    setTurnstileToken("");
     try {
       const res = await fetch("/api/public/turnstile-challenge", { cache: "no-store" });
       const data = await res.json();
-      if (data.mode === "cloudflare" && data.siteKey) {
-        setTurnstileMode("cloudflare");
+      if (data.mode === "disabled") {
+        setAntibotMode("disabled");
+        setHumanVerified(true);
+      } else if (data.mode === "cloudflare" && data.siteKey) {
+        setAntibotMode("cloudflare");
         setTurnstileSiteKey(data.siteKey);
-      } else if (data.mode === "local_hmac" && data.token) {
-        setTurnstileMode("local_hmac");
-        setTurnstileToken(data.token);
+        if (data.fallbackChallenge) {
+          setPowChallenge(data.fallbackChallenge);
+        }
+      } else if (data.mode === "pow_challenge" && data.challenge) {
+        setAntibotMode("pow_challenge");
+        setPowChallenge(data.challenge);
       }
     } catch {
       // handled gracefully on submit
@@ -148,37 +201,75 @@ export function BookingFlowClient({
 
   useEffect(() => {
     void loadCatalog();
-    void loadTurnstileChallenge();
-  }, [loadCatalog, loadTurnstileChallenge]);
+    void loadAntibotChallenge();
+  }, [loadCatalog, loadAntibotChallenge]);
 
-  // Mount official Cloudflare Turnstile widget only when configured
+  // Mount official Cloudflare Turnstile widget with automatic failover to built-in verification
   useEffect(() => {
-    if (turnstileMode !== "cloudflare" || !turnstileSiteKey || !cfWidgetRef.current) return;
+    if (antibotMode !== "cloudflare" || !turnstileSiteKey || !cfWidgetRef.current) return;
+    let mounted = true;
+    let widgetRendered = false;
+
     const win = window as unknown as {
       turnstile?: { render: (el: HTMLElement, opts: Record<string, unknown>) => string };
     };
-    const renderWidget = () => {
-      if (win.turnstile && cfWidgetRef.current) {
-        cfWidgetRef.current.innerHTML = "";
-        win.turnstile.render(cfWidgetRef.current, {
-          sitekey: turnstileSiteKey,
-          callback: (token: string) => setTurnstileToken(token),
-        });
+
+    const fallbackToBuiltin = () => {
+      if (!mounted || widgetRendered) return;
+      if (powChallenge) {
+        setAntibotMode("pow_challenge");
       }
     };
+
+    const renderWidget = () => {
+      if (!mounted || !win.turnstile || !cfWidgetRef.current) return;
+      widgetRendered = true;
+      cfWidgetRef.current.innerHTML = "";
+      win.turnstile.render(cfWidgetRef.current, {
+        sitekey: turnstileSiteKey,
+        callback: (token: string) => {
+          setTurnstileToken(token);
+          setHumanVerified(true);
+        },
+        "error-callback": () => {
+          if (powChallenge) setAntibotMode("pow_challenge");
+        },
+        "expired-callback": () => {
+          setTurnstileToken("");
+          setHumanVerified(false);
+        },
+      });
+    };
+
     if (win.turnstile) {
       renderWidget();
-      return;
+      return () => {
+        mounted = false;
+      };
     }
+
+    const timeoutId = window.setTimeout(fallbackToBuiltin, 5000);
     const script = document.createElement("script");
     script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
     script.async = true;
     script.defer = true;
-    script.onload = renderWidget;
+    script.onload = () => {
+      window.clearTimeout(timeoutId);
+      renderWidget();
+    };
+    script.onerror = () => {
+      window.clearTimeout(timeoutId);
+      fallbackToBuiltin();
+    };
     document.body.appendChild(script);
-  }, [turnstileMode, turnstileSiteKey]);
 
-  // Restore draft from localStorage (survives mobile RAM reloads during m-banking switch)
+    return () => {
+      mounted = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [antibotMode, turnstileSiteKey, powChallenge]);
+
+  // Restore draft from localStorage
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(DRAFT_KEY);
@@ -188,41 +279,55 @@ export function BookingFlowClient({
         window.localStorage.removeItem(DRAFT_KEY);
         return;
       }
+      if (!initialSelectedShowId && parsed.selectedShowId && shows.some((s) => s.id === parsed.selectedShowId)) {
+        setSelectedShowId(parsed.selectedShowId);
+      }
       if (parsed.buyerName) setBuyerName(parsed.buyerName);
       if (parsed.buyerPhone) setBuyerPhone(parsed.buyerPhone);
       if (parsed.buyerEmail) setBuyerEmail(parsed.buyerEmail);
-      if (parsed.buyerCategory) setBuyerCategory(parsed.buyerCategory);
       if (parsed.quantity >= 1 && parsed.quantity <= 5) setQuantity(parsed.quantity);
-      if (!initialSupportedShowId && parsed.supportedShowId) {
-        setSupportedShowId(parsed.supportedShowId);
-      }
       if (parsed.buyerName || parsed.buyerPhone || parsed.buyerEmail) {
         setDraftRestoredBanner(true);
       }
     } catch {
       // ignore corrupted draft
     }
-  }, [initialSupportedShowId]);
+  }, [initialSelectedShowId, shows]);
 
   // Auto-save draft to localStorage
   useEffect(() => {
-    if (!buyerName && !buyerPhone && !buyerEmail) return;
+    if (!buyerName && !buyerPhone && !buyerEmail && !selectedShowId) return;
     try {
       const draft: CheckoutDraft = {
         savedAt: Date.now(),
+        selectedShowId,
         buyerName,
         buyerPhone,
         buyerEmail,
-        buyerCategory,
         quantity,
         paymentMethod,
-        supportedShowId,
       };
       window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
     } catch {
       // ignore quota errors
     }
-  }, [buyerName, buyerPhone, buyerEmail, buyerCategory, quantity, paymentMethod, supportedShowId]);
+  }, [selectedShowId, buyerName, buyerPhone, buyerEmail, quantity, paymentMethod]);
+
+  const selectedShow = useMemo(
+    () => shows.find((s) => s.id === selectedShowId) ?? null,
+    [shows, selectedShowId]
+  );
+
+  // If Admin configured SINGLE_SHOW products per drama, auto-match product when buyer picks a drama
+  useEffect(() => {
+    if (!selectedShowId || products.length === 0) return;
+    const directMatch = products.find(
+      (p) => !p.isSoldOut && p.sessions.some((s) => s.showId === selectedShowId)
+    );
+    if (directMatch) {
+      setSelectedProductId(directMatch.id);
+    }
+  }, [selectedShowId, products]);
 
   const selectedProduct = useMemo(
     () => products.find((p) => p.id === selectedProductId) ?? null,
@@ -269,6 +374,68 @@ export function BookingFlowClient({
       selectedProduct.onsiteRemainingQuota >= quantity
   );
 
+  const activeBankAccounts = useMemo(() => {
+    if (!paymentConfig) return [];
+    const list = (paymentConfig.bank_accounts ?? []).filter((b) => b.is_active);
+    if (list.length > 0) return list;
+    return [
+      {
+        id: "primary",
+        bank_name: paymentConfig.bank_name,
+        account_number: paymentConfig.bank_account_number,
+        account_holder: paymentConfig.bank_account_holder,
+        is_active: true,
+      },
+    ];
+  }, [paymentConfig]);
+
+  const matchedClassContacts = useMemo(() => {
+    if (!paymentConfig) return [];
+    const targetShowIds = selectedShowId
+      ? [selectedShowId]
+      : (selectedProduct?.sessions ?? [])
+          .map((s) => s.showId)
+          .filter((id): id is string => Boolean(id));
+    return resolveManualContactsForShows(
+      paymentConfig,
+      targetShowIds,
+      shows.map((s) => ({ id: s.id, className: s.className, title: s.title }))
+    );
+  }, [paymentConfig, selectedShowId, selectedProduct, shows]);
+
+  async function handleInteractiveHumanVerify() {
+    if (verifyingHuman || humanVerified) return;
+    setVerifyingHuman(true);
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      delete next.turnstile;
+      return next;
+    });
+    try {
+      let challenge = powChallenge;
+      if (!challenge) {
+        const res = await fetch("/api/public/turnstile-challenge", { cache: "no-store" });
+        const data = await res.json();
+        challenge = data.challenge ?? data.fallbackChallenge ?? null;
+        if (challenge) setPowChallenge(challenge);
+      }
+      if (!challenge) {
+        throw new Error("Tantangan keamanan belum siap. Muat ulang halaman lalu coba lagi.");
+      }
+      const token = await solveBrowserPowChallenge(challenge);
+      setTurnstileToken(token);
+      setHumanVerified(true);
+    } catch (err) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        turnstile:
+          err instanceof Error ? err.message : "Verifikasi keamanan gagal. Silakan coba lagi.",
+      }));
+    } finally {
+      setVerifyingHuman(false);
+    }
+  }
+
   function handleTabKeyDown(e: React.KeyboardEvent, idx: number) {
     if (shows.length === 0) return;
     let nextIdx = idx;
@@ -287,6 +454,9 @@ export function BookingFlowClient({
     setSubmitError(null);
 
     const errors: Record<string, string> = {};
+    if (shows.length > 0 && !selectedShowId) {
+      errors.drama = "Pilih pementasan drama yang ingin Anda pesan.";
+    }
     if (!selectedProduct || selectedProduct.isSoldOut) {
       errors.product = "Pilih kategori tiket yang masih tersedia.";
     }
@@ -303,11 +473,8 @@ export function BookingFlowClient({
     if (!agreedRules) {
       errors.agreedRules = "Centang persetujuan aturan tiket dan penukaran gelang.";
     }
-    if (turnstileMode === "local_hmac" && !localVerified) {
-      errors.turnstile = "Centang verifikasi anti-bot terlebih dahulu.";
-    }
-    if (!turnstileToken) {
-      errors.turnstile = "Selesaikan verifikasi keamanan anti-bot terlebih dahulu.";
+    if (antibotMode !== "disabled" && (!humanVerified || !turnstileToken)) {
+      errors.turnstile = "Selesaikan verifikasi keamanan terlebih dahulu.";
     }
 
     setFieldErrors(errors);
@@ -325,15 +492,15 @@ export function BookingFlowClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ticketProductId: selectedProduct!.id,
+          selectedShowId: selectedShowId || null,
           quantity,
           buyerName: buyerName.trim(),
           buyerPhone: buyerPhone.trim(),
           buyerEmail: buyerEmail.trim(),
-          buyerCategory,
           paymentMethod,
-          supportedShowId: supportedShowId || null,
           agreedRules,
           turnstileToken,
+          websiteTrap,
         }),
       });
 
@@ -341,7 +508,7 @@ export function BookingFlowClient({
       if (!res.ok) {
         setSubmitError(data.error ?? "Gagal memproses pemesanan tiket.");
         void loadCatalog();
-        void loadTurnstileChallenge();
+        void loadAntibotChallenge();
         return;
       }
 
@@ -369,7 +536,7 @@ export function BookingFlowClient({
 
   return (
     <div className="space-y-10 pb-20">
-      {/* 1. Strip Preview Cepat 5 Pementasan (ARIA Tablist + Modal Preview Cepat) */}
+      {/* 1. Strip Preview Cepat 5 Pementasan */}
       <section aria-labelledby="quick-preview-heading">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
@@ -473,7 +640,7 @@ export function BookingFlowClient({
       <QuickPreviewModal
         show={previewShow}
         onClose={() => setPreviewShow(null)}
-        onSelectSupport={(id) => setSupportedShowId(id)}
+        showTicketCta={false}
       />
 
       {/* 2. Form Checkout + Ringkasan Real-Time */}
@@ -517,6 +684,20 @@ export function BookingFlowClient({
         </div>
       ) : (
         <form onSubmit={handleSubmit} noValidate className="grid gap-8 lg:grid-cols-12">
+          {/* Hidden anti-bot honeypot field */}
+          <div className="sr-only" aria-hidden="true">
+            <label htmlFor="pb-website-field">Website</label>
+            <input
+              id="pb-website-field"
+              name="website"
+              type="text"
+              tabIndex={-1}
+              autoComplete="off"
+              value={websiteTrap}
+              onChange={(e) => setWebsiteTrap(e.target.value)}
+            />
+          </div>
+
           <div className="space-y-8 lg:col-span-7">
             {allSoldOut ? (
               <div
@@ -530,7 +711,7 @@ export function BookingFlowClient({
               >
                 <p className="font-display text-xl font-bold">Seluruh Kuota Tiket Saat Ini Habis Terjual</p>
                 <p className="mt-1.5 text-sm" style={{ color: "var(--pb-text)" }}>
-                  Apabila ada pesanan belum lunas yang dibatalkan panitia (Restock), kursi akan otomatis terbuka kembali di halaman ini. Sudah memesan sebelumnya?{" "}
+                  Apabila ada pesanan belum lunas yang dibatalkan panitia, kursi akan otomatis terbuka kembali di halaman ini. Sudah memesan sebelumnya?{" "}
                   <Link href="/lacak" className="font-bold underline" style={{ color: "var(--pb-accent)" }}>
                     Cek Status Booking Anda
                   </Link>
@@ -549,7 +730,7 @@ export function BookingFlowClient({
                   color: "var(--pb-info)",
                 }}
               >
-                <span>Isian formulir terakhir Anda dipulihkan otomatis dari penyimpanan browser agar tidak perlu mengetik ulang.</span>
+                <span>Isian formulir terakhir Anda dipulihkan otomatis agar tidak perlu mengetik ulang.</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -566,13 +747,75 @@ export function BookingFlowClient({
               </div>
             ) : null}
 
-            {/* Step A: Pilih Produk & Jumlah */}
-            <fieldset className="space-y-4">
+            {/* Step A: Pilih Pementasan Drama, Kategori Tiket & Jumlah */}
+            <fieldset className="space-y-5">
               <legend className="font-display text-2xl font-bold" style={{ color: "var(--pb-text)" }}>
-                1. Pilih kategori tiket &amp; jumlah
+                1. Pilih pementasan drama, tiket &amp; jumlah
               </legend>
 
+              {/* Drama Picker */}
+              {shows.length > 0 ? (
+                <div className="space-y-2.5" id="field-drama" tabIndex={-1}>
+                  <p className="text-sm font-semibold" style={{ color: "var(--pb-text)" }}>
+                    Pilih Drama yang Ingin Ditonton
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {shows.map((show) => {
+                      const isChosen = show.id === selectedShowId;
+                      const regionVars = REGION_CSS_VARS[show.regionThemeKey] ?? REGION_CSS_VARS.soga;
+                      return (
+                        <label
+                          key={show.id}
+                          className="flex items-start gap-3 rounded-lg border-2 p-3.5 cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: isChosen ? regionVars.soft : "var(--pb-bg)",
+                            borderColor: isChosen ? regionVars.accent : "var(--pb-border-subtle)",
+                          }}
+                        >
+                          <input
+                            type="radio"
+                            name="selectedShowId"
+                            value={show.id}
+                            checked={isChosen}
+                            onChange={() => setSelectedShowId(show.id)}
+                            className="mt-1 h-5 w-5 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <span
+                              className="block text-xs font-bold truncate"
+                              style={{ color: regionVars.accent }}
+                            >
+                              {show.className}
+                            </span>
+                            <span
+                              className="mt-0.5 block font-display text-base font-bold leading-snug"
+                              style={{ color: "var(--pb-text)" }}
+                            >
+                              {show.title}
+                            </span>
+                            <span
+                              className="mt-1 block text-xs truncate"
+                              style={{ color: "var(--pb-muted)" }}
+                            >
+                              {show.scheduleLabel}
+                            </span>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {fieldErrors.drama ? (
+                    <p role="alert" className="text-xs font-semibold" style={{ color: "var(--pb-danger)" }}>
+                      {fieldErrors.drama}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
               <div className="space-y-3" id="field-product" tabIndex={-1}>
+                <p className="text-sm font-semibold" style={{ color: "var(--pb-text)" }}>
+                  Kategori Tiket
+                </p>
                 {products.map((product) => {
                   const selected = product.id === selectedProductId;
                   return (
@@ -604,13 +847,16 @@ export function BookingFlowClient({
                               {product.description}
                             </span>
                           ) : null}
-                          <span className="mt-1.5 inline-block text-xs font-semibold" style={{
-                            color: product.isSoldOut
-                              ? "var(--pb-danger)"
-                              : product.isLowStock
-                                ? "var(--pb-warning)"
-                                : "var(--pb-success)",
-                          }}>
+                          <span
+                            className="mt-1.5 inline-block text-xs font-semibold"
+                            style={{
+                              color: product.isSoldOut
+                                ? "var(--pb-danger)"
+                                : product.isLowStock
+                                  ? "var(--pb-warning)"
+                                  : "var(--pb-success)",
+                            }}
+                          >
                             {product.isSoldOut
                               ? "Tiket Habis (Sold Out)"
                               : product.isLowStock
@@ -685,7 +931,7 @@ export function BookingFlowClient({
               ) : null}
             </fieldset>
 
-            {/* Step B: Data Pemesan (Guest Checkout) */}
+            {/* Step B: Data Pemesan (Clean — Tanpa Kategori Penonton & Mendukung Pementasan) */}
             <fieldset className="space-y-4 border-t pt-6" style={{ borderColor: "var(--pb-border-subtle)" }}>
               <legend className="font-display text-2xl font-bold" style={{ color: "var(--pb-text)" }}>
                 2. Data pemesan (tanpa membuat akun)
@@ -773,47 +1019,6 @@ export function BookingFlowClient({
                   ) : null}
                 </div>
               </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="field-buyerCategory" className="mb-1.5 block text-sm font-semibold">
-                    Kategori Penonton
-                  </label>
-                  <select
-                    id="field-buyerCategory"
-                    name="buyerCategory"
-                    value={buyerCategory}
-                    onChange={(e) => setBuyerCategory(e.target.value as BuyerCategory)}
-                    className="pb-input"
-                  >
-                    <option value="SISWA">Siswa</option>
-                    <option value="GURU">Guru / Staf Sekolah</option>
-                    <option value="ORTU">Orang Tua / Keluarga</option>
-                    <option value="ALUMNI">Alumni</option>
-                    <option value="UMUM">Penonton Umum</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label htmlFor="field-supportedShow" className="mb-1.5 block text-sm font-semibold">
-                    Mendukung Pementasan Kelas (Opsional)
-                  </label>
-                  <select
-                    id="field-supportedShow"
-                    name="supportedShowId"
-                    value={supportedShowId}
-                    onChange={(e) => setSupportedShowId(e.target.value)}
-                    className="pb-input"
-                  >
-                    <option value="">Tidak memilih kelas tertentu</option>
-                    {shows.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.className} - {s.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
             </fieldset>
 
             {/* Step C: Pilih Metode Pembayaran */}
@@ -823,10 +1028,23 @@ export function BookingFlowClient({
                   3. Pilih metode pembayaran
                 </legend>
 
+                {paymentConfig.checkout_payment_note ? (
+                  <div
+                    className="rounded border px-4 py-3 text-xs leading-relaxed"
+                    style={{
+                      backgroundColor: "var(--pb-info-bg)",
+                      borderColor: "var(--pb-info)",
+                      color: "var(--pb-info)",
+                    }}
+                  >
+                    {paymentConfig.checkout_payment_note}
+                  </div>
+                ) : null}
+
                 <div className="space-y-3">
                   {paymentConfig.pg_auto_enabled ? (
                     <label
-                      className="flex items-start gap-3 rounded border p-4"
+                      className="flex items-start gap-3 rounded border p-4 cursor-pointer"
                       style={{
                         backgroundColor: paymentMethod === "PG_AUTO" ? "var(--pb-surface)" : "var(--pb-bg)",
                         borderColor: paymentMethod === "PG_AUTO" ? "var(--pb-accent)" : "var(--pb-border)",
@@ -842,13 +1060,14 @@ export function BookingFlowClient({
                       />
                       <div>
                         <span className="block font-semibold">
-                          Otomatis (QRIS, Virtual Account, E-Wallet)
+                          QRIS (Scan &amp; Konfirmasi via WhatsApp Narahubung Kelas)
                         </span>
                         <span className="mt-0.5 block text-xs" style={{ color: "var(--pb-muted)" }}>
-                          Verifikasi otomatis dalam hitungan detik.{" "}
-                          {paymentConfig.mdr_mode === "BUYER_PAYS"
-                            ? `Biaya layanan ${paymentConfig.mdr_percent}% + ${formatIdr(paymentConfig.mdr_fixed_idr)} ditampilkan transparan di rincian.`
-                            : "Biaya layanan ditanggung panitia."}
+                          Bayar cepat lewat QRIS (BCA, Mandiri, BRI, BNI, GoPay, OVO, DANA, ShopeePay, dll.). Bila perlu konfirmasi bukti bayar, kirim langsung ke WhatsApp narahubung kelas sesuai drama pilihan Anda.{" "}
+                          {paymentConfig.mdr_mode === "BUYER_PAYS" &&
+                          (paymentConfig.mdr_percent > 0 || paymentConfig.mdr_fixed_idr > 0)
+                            ? `Biaya layanan ${paymentConfig.mdr_percent}% + ${formatIdr(paymentConfig.mdr_fixed_idr)}.`
+                            : "Tanpa biaya layanan tambahan."}
                         </span>
                       </div>
                     </label>
@@ -856,10 +1075,14 @@ export function BookingFlowClient({
 
                   {paymentConfig.manual_transfer_enabled ? (
                     <label
-                      className="flex items-start gap-3 rounded border p-4"
+                      className="flex items-start gap-3 rounded border p-4 cursor-pointer"
                       style={{
-                        backgroundColor: paymentMethod === "MANUAL_TRANSFER" ? "var(--pb-surface)" : "var(--pb-bg)",
-                        borderColor: paymentMethod === "MANUAL_TRANSFER" ? "var(--pb-accent)" : "var(--pb-border)",
+                        backgroundColor:
+                          paymentMethod === "MANUAL_TRANSFER" ? "var(--pb-surface)" : "var(--pb-bg)",
+                        borderColor:
+                          paymentMethod === "MANUAL_TRANSFER"
+                            ? "var(--pb-accent)"
+                            : "var(--pb-border)",
                       }}
                     >
                       <input
@@ -872,22 +1095,88 @@ export function BookingFlowClient({
                       />
                       <div>
                         <span className="block font-semibold">
-                          Transfer Bank Manual (Konfirmasi Super Admin)
+                          Transfer Bank Manual (Konfirmasi via WhatsApp Admin Kelas)
                         </span>
                         <span className="mt-0.5 block text-xs" style={{ color: "var(--pb-muted)" }}>
-                          Transfer ke {paymentConfig.bank_name} ({paymentConfig.bank_account_number} a.n.{" "}
-                          {paymentConfig.bank_account_holder}), lalu unggah bukti transfer di halaman berikutnya.
+                          Transfer ke rekening resmi panitia (
+                          {activeBankAccounts
+                            .map((b) => `${b.bank_name} ${b.account_number}`)
+                            .join(" / ")}
+                          ), lalu kirim bukti transfer langsung ke WhatsApp narahubung kelas (tidak perlu unggah di website).
                           {paymentConfig.unique_code_enabled
-                            ? " Nominal menyertakan 3 digit kode unik untuk mempercepat pengecekan bendahara."
+                            ? " Nominal menyertakan 3 digit kode unik."
                             : ""}
                         </span>
                       </div>
                     </label>
                   ) : null}
 
+                  {(paymentMethod === "PG_AUTO" || paymentMethod === "MANUAL_TRANSFER") &&
+                  matchedClassContacts.length > 0 ? (
+                    <div
+                      className="rounded-lg border p-4 space-y-2.5"
+                      style={{
+                        backgroundColor: "var(--pb-surface)",
+                        borderColor: "var(--pb-accent)",
+                      }}
+                    >
+                      <p className="text-xs font-bold" style={{ color: "var(--pb-accent)" }}>
+                        Narahubung WhatsApp Konfirmasi{" "}
+                        {selectedShow ? `untuk ${selectedShow.className}` : "Sesuai Kelas"}
+                      </p>
+                      <p className="text-xs" style={{ color: "var(--pb-muted)" }}>
+                        Konfirmasi pembayaran {paymentMethod === "PG_AUTO" ? "QRIS" : "Transfer Manual"} dilakukan langsung melalui WhatsApp narahubung kelas di bawah ini (tidak perlu unggah bukti di web):
+                      </p>
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        {matchedClassContacts.map((c) => {
+                          const waDigits = c.whatsapp.replace(/\D/g, "");
+                          const dramaLabel = selectedShow
+                            ? `${selectedShow.className} - ${selectedShow.title}`
+                            : "Pena Basanta";
+                          const waMsg = encodeURIComponent(
+                            `Halo ${c.name}, saya ingin bertanya / konfirmasi pembayaran ${paymentMethod === "PG_AUTO" ? "QRIS" : "Transfer Manual"} untuk tiket drama ${dramaLabel} atas nama ${buyerName || "(calon pemesan)"}.`
+                          );
+                          return (
+                            <div
+                              key={c.id}
+                              className="rounded border p-3 text-xs space-y-1.5"
+                              style={{
+                                borderColor: "var(--pb-border-subtle)",
+                                backgroundColor: "var(--pb-bg)",
+                              }}
+                            >
+                              <p className="font-bold" style={{ color: "var(--pb-text)" }}>
+                                {c.name}
+                              </p>
+                              {c.assignedClassNames.length > 0 ? (
+                                <p style={{ color: "var(--pb-muted)" }}>
+                                  Menangani: <strong>{c.assignedClassNames.join(", ")}</strong>
+                                </p>
+                              ) : null}
+                              {c.note ? (
+                                <p style={{ color: "var(--pb-muted)" }}>{c.note}</p>
+                              ) : null}
+                              {waDigits ? (
+                                <a
+                                  href={`https://wa.me/${waDigits}?text=${waMsg}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 pt-1 font-bold underline"
+                                  style={{ color: "var(--pb-accent)" }}
+                                >
+                                  Hubungi Narahubung via WhatsApp
+                                </a>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
                   {paymentConfig.pay_at_school_enabled ? (
                     <label
-                      className="flex items-start gap-3 rounded border p-4"
+                      className="flex items-start gap-3 rounded border p-4 cursor-pointer"
                       style={{
                         backgroundColor: paymentMethod === "PAY_AT_SCHOOL" ? "var(--pb-surface)" : "var(--pb-bg)",
                         borderColor: paymentMethod === "PAY_AT_SCHOOL" ? "var(--pb-accent)" : "var(--pb-border)",
@@ -909,8 +1198,8 @@ export function BookingFlowClient({
                         </span>
                         <span className="mt-0.5 block text-xs" style={{ color: "var(--pb-muted)" }}>
                           {onsiteAvailable
-                            ? `${paymentConfig.pay_at_school_info} Maksimal 1 pesanan belum lunas per nomor WA.`
-                            : "Kuota khusus jalur Bayar di Sekolah sedang penuh. Gunakan pembayaran otomatis atau transfer manual."}
+                            ? `${paymentConfig.pay_at_school_info} Maksimal ${paymentConfig.onsite_max_unpaid_per_wa ?? 1} pesanan belum lunas per nomor WA.`
+                            : "Kuota khusus jalur Bayar di Sekolah sedang penuh. Gunakan pembayaran QRIS atau transfer manual."}
                         </span>
                       </div>
                     </label>
@@ -919,11 +1208,11 @@ export function BookingFlowClient({
               </fieldset>
             ) : null}
 
-            {/* Step D: Persetujuan & Anti-Bot Turnstile */}
+            {/* Step D: Persetujuan & Verifikasi Keamanan */}
             <div className="space-y-4 border-t pt-6" style={{ borderColor: "var(--pb-border-subtle)" }}>
               <label
                 htmlFor="field-agreedRules"
-                className="flex items-start gap-3 rounded border p-4"
+                className="flex items-start gap-3 rounded border p-4 cursor-pointer"
                 style={{
                   backgroundColor: "var(--pb-surface)",
                   borderColor: fieldErrors.agreedRules ? "var(--pb-danger)" : "var(--pb-border-subtle)",
@@ -956,37 +1245,76 @@ export function BookingFlowClient({
                 </p>
               ) : null}
 
-              {/* Cloudflare Turnstile / Local HMAC Anti-Bot Verification */}
-              <div
-                id="field-turnstile"
-                tabIndex={-1}
-                className="rounded border p-4"
-                style={{ borderColor: "var(--pb-border-subtle)", backgroundColor: "var(--pb-surface)" }}
-              >
-                <p className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
-                  Proteksi Anti-Bot (Cloudflare Turnstile)
-                </p>
-                {turnstileMode === "cloudflare" ? (
-                  <div ref={cfWidgetRef} className="mt-2" />
-                ) : (
-                  <label className="mt-2 flex items-center gap-3 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={localVerified}
-                      onChange={(e) => setLocalVerified(e.target.checked)}
-                      className="h-5 w-5"
-                    />
-                    <span>
-                      Saya bukan robot (Verifikasi lokal bertanda tangan HMAC aktif sampai kunci Cloudflare Turnstile dipasang)
-                    </span>
-                  </label>
-                )}
-                {fieldErrors.turnstile ? (
-                  <p role="alert" className="mt-2 text-xs font-semibold" style={{ color: "var(--pb-danger)" }}>
-                    {fieldErrors.turnstile}
+              {/* Clean Working Anti-Bot Verification */}
+              {antibotMode !== "disabled" ? (
+                <div
+                  id="field-turnstile"
+                  tabIndex={-1}
+                  className="rounded-lg border p-4"
+                  style={{
+                    borderColor: fieldErrors.turnstile
+                      ? "var(--pb-danger)"
+                      : humanVerified
+                        ? "var(--pb-success)"
+                        : "var(--pb-border-subtle)",
+                    backgroundColor: "var(--pb-surface)",
+                  }}
+                >
+                  <p className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
+                    Verifikasi Keamanan
                   </p>
-                ) : null}
-              </div>
+                  {antibotMode === "cloudflare" ? (
+                    <div ref={cfWidgetRef} className="mt-2.5" />
+                  ) : (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        disabled={verifyingHuman || humanVerified}
+                        onClick={() => void handleInteractiveHumanVerify()}
+                        className="flex min-h-[44px] items-center gap-3 rounded-lg border px-4 py-2.5 text-sm font-semibold transition-colors"
+                        style={{
+                          backgroundColor: humanVerified
+                            ? "var(--pb-success-bg)"
+                            : "var(--pb-bg)",
+                          borderColor: humanVerified
+                            ? "var(--pb-success)"
+                            : "var(--pb-border)",
+                          color: humanVerified ? "var(--pb-success)" : "var(--pb-text)",
+                        }}
+                      >
+                        {humanVerified ? (
+                          <CheckSealGlyph className="h-5 w-5 shrink-0" />
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className={`inline-block h-5 w-5 shrink-0 rounded border-2 ${
+                              verifyingHuman ? "animate-spin rounded-full border-t-transparent" : ""
+                            }`}
+                            style={{ borderColor: "var(--pb-accent)" }}
+                          />
+                        )}
+                        <span>
+                          {humanVerified
+                            ? "Terverifikasi — Anda bukan robot"
+                            : verifyingHuman
+                              ? "Memverifikasi keamanan…"
+                              : "Saya bukan robot"}
+                        </span>
+                      </button>
+                      <span className="text-xs" style={{ color: "var(--pb-muted)" }}>
+                        {humanVerified
+                          ? "Siap melanjutkan pemesanan"
+                          : "Klik untuk verifikasi cepat"}
+                      </span>
+                    </div>
+                  )}
+                  {fieldErrors.turnstile ? (
+                    <p role="alert" className="mt-2 text-xs font-semibold" style={{ color: "var(--pb-danger)" }}>
+                      {fieldErrors.turnstile}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
 
               {submitError ? (
                 <div
@@ -1013,9 +1341,9 @@ export function BookingFlowClient({
                   {submitting
                     ? "Memproses pesanan & mengunci kursi…"
                     : paymentMethod === "PG_AUTO"
-                      ? `Lanjutkan ke Pembayaran (${formatIdr(pricing.total)})`
+                      ? `Bayar dengan QRIS (${formatIdr(pricing.total)})`
                       : paymentMethod === "MANUAL_TRANSFER"
-                        ? `Buat Pesanan & Unggah Bukti (${formatIdr(pricing.total)})`
+                        ? `Buat Pesanan & Konfirmasi via WA (${formatIdr(pricing.total)})`
                         : `Kunci Kuota Bayar di Sekolah (${formatIdr(pricing.total)})`}
                 </span>
               </button>
@@ -1039,61 +1367,69 @@ export function BookingFlowClient({
                 <h2 className="font-display text-2xl font-bold" style={{ color: "var(--pb-text)" }}>
                   Ringkasan Pesanan
                 </h2>
-              {selectedProduct ? (
-                <dl className="mt-4 space-y-3 text-sm">
-                  <div className="flex justify-between gap-4">
-                    <dt style={{ color: "var(--pb-muted)" }}>Kategori Tiket</dt>
-                    <dd className="text-right font-semibold">{selectedProduct.name}</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt style={{ color: "var(--pb-muted)" }}>Jumlah Tiket</dt>
-                    <dd className="tabular-nums font-semibold">{quantity} tiket</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt style={{ color: "var(--pb-muted)" }}>Subtotal</dt>
-                    <dd className="tabular-nums font-semibold">{formatIdr(pricing.subtotal)}</dd>
-                  </div>
-                  {pricing.fee > 0 ? (
+                {selectedProduct ? (
+                  <dl className="mt-4 space-y-3 text-sm">
+                    {selectedShow ? (
+                      <div className="flex justify-between gap-4">
+                        <dt style={{ color: "var(--pb-muted)" }}>Pementasan Drama</dt>
+                        <dd className="text-right font-bold">
+                          {selectedShow.className} — {selectedShow.title}
+                        </dd>
+                      </div>
+                    ) : null}
                     <div className="flex justify-between gap-4">
-                      <dt style={{ color: "var(--pb-muted)" }}>Biaya Layanan Payment Gateway</dt>
-                      <dd className="tabular-nums font-semibold">{formatIdr(pricing.fee)}</dd>
+                      <dt style={{ color: "var(--pb-muted)" }}>Kategori Tiket</dt>
+                      <dd className="text-right font-semibold">{selectedProduct.name}</dd>
                     </div>
-                  ) : null}
-                  {paymentMethod === "MANUAL_TRANSFER" && paymentConfig?.unique_code_enabled ? (
                     <div className="flex justify-between gap-4">
-                      <dt style={{ color: "var(--pb-muted)" }}>Kode Unik 3 Digit</dt>
-                      <dd className="text-xs font-medium" style={{ color: "var(--pb-accent)" }}>
-                        Ditambahkan saat pesanan dibuat
+                      <dt style={{ color: "var(--pb-muted)" }}>Jumlah Tiket</dt>
+                      <dd className="tabular-nums font-semibold">{quantity} tiket</dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt style={{ color: "var(--pb-muted)" }}>Subtotal</dt>
+                      <dd className="tabular-nums font-semibold">{formatIdr(pricing.subtotal)}</dd>
+                    </div>
+                    {pricing.fee > 0 ? (
+                      <div className="flex justify-between gap-4">
+                        <dt style={{ color: "var(--pb-muted)" }}>Biaya Layanan</dt>
+                        <dd className="tabular-nums font-semibold">{formatIdr(pricing.fee)}</dd>
+                      </div>
+                    ) : null}
+                    {paymentMethod === "MANUAL_TRANSFER" && paymentConfig?.unique_code_enabled ? (
+                      <div className="flex justify-between gap-4">
+                        <dt style={{ color: "var(--pb-muted)" }}>Kode Unik 3 Digit</dt>
+                        <dd className="text-xs font-medium" style={{ color: "var(--pb-accent)" }}>
+                          Ditambahkan saat pesanan dibuat
+                        </dd>
+                      </div>
+                    ) : null}
+                    <div
+                      className="flex items-baseline justify-between border-t pt-4"
+                      style={{ borderColor: "var(--pb-border-subtle)" }}
+                    >
+                      <dt className="font-bold" style={{ color: "var(--pb-text)" }}>
+                        Perkiraan Total
+                      </dt>
+                      <dd className="font-display text-2xl font-bold tabular-nums" style={{ color: "var(--pb-accent)" }}>
+                        {formatIdr(pricing.total)}
                       </dd>
                     </div>
-                  ) : null}
-                  <div
-                    className="flex items-baseline justify-between border-t pt-4"
-                    style={{ borderColor: "var(--pb-border-subtle)" }}
-                  >
-                    <dt className="font-bold" style={{ color: "var(--pb-text)" }}>
-                      Perkiraan Total
-                    </dt>
-                    <dd className="font-display text-2xl font-bold tabular-nums" style={{ color: "var(--pb-accent)" }}>
-                      {formatIdr(pricing.total)}
-                    </dd>
-                  </div>
-                </dl>
-              ) : null}
+                  </dl>
+                ) : null}
 
-              <div
-                className="mt-6 space-y-2 border-t pt-4 text-xs leading-relaxed"
-                style={{ borderColor: "var(--pb-border-subtle)", color: "var(--pb-muted)" }}
-              >
-                <p className="flex items-start gap-2">
-                  <CheckSealGlyph className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>Stok dipotong secara atomik lintas ketiga metode bayar untuk mencegah overselling.</span>
-                </p>
-                <p className="flex items-start gap-2">
-                  <CheckSealGlyph className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>E-Ticket dapat langsung diunduh dalam format PNG/PDF di ponsel tanpa bergantung pada email.</span>
-                </p>
-              </div>
+                <div
+                  className="mt-6 space-y-2 border-t pt-4 text-xs leading-relaxed"
+                  style={{ borderColor: "var(--pb-border-subtle)", color: "var(--pb-muted)" }}
+                >
+                  <p className="flex items-start gap-2">
+                    <CheckSealGlyph className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>Kuota kursi diperbarui secara langsung di semua metode pembayaran agar tidak terjadi pemesanan ganda.</span>
+                  </p>
+                  <p className="flex items-start gap-2">
+                    <CheckSealGlyph className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>E-Ticket dapat langsung diunduh dalam format PNG/PDF di ponsel untuk akses cepat di lokasi acara.</span>
+                  </p>
+                </div>
               </div>
             </div>
           </aside>

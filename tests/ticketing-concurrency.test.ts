@@ -17,6 +17,7 @@ import {
   deleteOrderAndRestoreStock,
   executeH30PiiPurge,
   lookupBookingOrder,
+  matchAndSettleQrisMutasiByAmount,
   payOnsiteOrderAtLoket,
   processPaymentWebhookEvent,
   redeemWristbandAtLoket,
@@ -412,5 +413,57 @@ describe("Pena Basanta Atomic Ticketing, Concurrency & Security Acceptance Crite
     const logs = await db.select().from(auditLogs);
     const deleteLogs = logs.filter((l) => l.action === "DELETE_ORDER");
     expect(deleteLogs.length).toBe(2);
+  });
+
+  it("auto-settles PENDING_PG QRIS Dinamis orders via incoming notification amount matching", async () => {
+    const db = await getDb();
+    const [product] = await db.select().from(ticketProducts).limit(1);
+    const [settings] = await db.select().from(siteSettings).limit(1);
+
+    await db
+      .update(siteSettings)
+      .set({
+        paymentConfig: {
+          ...settings.paymentConfig,
+          qris_config: {
+            ...settings.paymentConfig.qris_config!,
+            mayar_enabled: false,
+            qris_dynamic_enabled: true,
+            qris_auto_mutasi_enabled: true,
+            qris_unique_code_enabled: true,
+            qris_mutasi_secret: "qris_test_secret_123",
+          },
+        },
+      })
+      .where(eq(siteSettings.id, settings.id));
+
+    const order = await createBookingOrder({
+      ticketProductId: product.id,
+      quantity: 1,
+      buyerName: "Pembeli QRIS Auto Notif",
+      buyerPhone: "081288887777",
+      buyerEmail: "qris-auto@uji.local",
+      paymentMethod: "PG_AUTO",
+      agreedRules: true,
+    });
+
+    expect(order.status).toBe("PENDING_PG");
+    expect(order.uniqueCodeIdr).toBeGreaterThanOrEqual(101);
+    expect(order.entitlementSnapshot.qris_auto_verify).toBe(true);
+    expect(order.entitlementSnapshot.qris_payload).toContain("000201");
+
+    const settled = await matchAndSettleQrisMutasiByAmount(
+      [order.totalIdr],
+      `Pembayaran QRIS masuk Rp ${order.totalIdr}`
+    );
+    expect(settled.matched).toBe(true);
+    expect(settled.bookingCode).toBe(order.bookingCode);
+
+    const [afterOrder] = await db
+      .select()
+      .from(bookingOrders)
+      .where(eq(bookingOrders.id, order.id));
+    expect(afterOrder.status).toBe("PAID");
+    expect(afterOrder.paidAt).toBeTruthy();
   });
 });

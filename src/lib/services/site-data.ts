@@ -1,6 +1,7 @@
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { bookingOrders, pageSections, showSessions, shows, siteSettings, ticketProducts } from "@/db/schema";
+import { sanitizePublicPaymentConfig } from "./payment-config";
 
 export async function getPublicSiteBundle(options?: { previewDraft?: boolean }) {
   const db = await getDb();
@@ -65,13 +66,15 @@ export async function getPublicSiteBundle(options?: { previewDraft?: boolean }) 
   const activeSkuTypes = Array.from(new Set(productRows.map((p) => p.skuType)));
   const totalCapacity = sessionRows.reduce((sum, s) => sum + s.physicalCapacity, 0);
 
+  const showRefs = showRows.map((s) => ({ id: s.id, className: s.className, title: s.title }));
+
   return {
     settings: {
       id: settings.id,
       eventPhase: settings.eventPhase,
       themeMode: settings.themeMode,
       themeTokens: settings.themeTokens,
-      paymentConfig: settings.paymentConfig,
+      paymentConfig: sanitizePublicPaymentConfig(settings.paymentConfig, showRefs),
       eventMeta: settings.eventMeta,
     },
     sections,

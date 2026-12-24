@@ -1,4 +1,4 @@
-import { count } from "drizzle-orm";
+import { asc, count, eq } from "drizzle-orm";
 import type { AppDatabase } from "./index";
 import {
   pageSections,
@@ -10,6 +10,7 @@ import {
   users,
 } from "./schema";
 import { hashPassword } from "@/lib/security/crypto";
+import { normalizePaymentConfig } from "@/lib/services/payment-config";
 import type {
   EventMeta,
   PaymentConfig,
@@ -313,30 +314,6 @@ const DEFAULT_SHOWS: Array<{
 ];
 
 export async function ensureSeeded(db: AppDatabase): Promise<void> {
-  const existingSettings = await db.select({ total: count() }).from(siteSettings);
-  if ((existingSettings[0]?.total ?? 0) === 0) {
-    await db.insert(siteSettings).values({
-      eventPhase: "SALES",
-      themeMode: "USER_TOGGLE",
-      themeTokens: DEFAULT_THEME_TOKENS,
-      paymentConfig: DEFAULT_PAYMENT_CONFIG,
-      eventMeta: DEFAULT_EVENT_META,
-    });
-  }
-
-  const existingSections = await db.select({ total: count() }).from(pageSections);
-  if ((existingSections[0]?.total ?? 0) === 0) {
-    await db.insert(pageSections).values(
-      DEFAULT_SECTIONS.map((s) => ({
-        sectionKey: s.sectionKey,
-        sortOrder: s.sortOrder,
-        isVisible: s.isVisible,
-        contentDraft: s.content,
-        contentPublished: s.content,
-      }))
-    );
-  }
-
   const existingShows = await db.select({ total: count() }).from(shows);
   if ((existingShows[0]?.total ?? 0) === 0) {
     await db.insert(shows).values(
@@ -361,6 +338,44 @@ export async function ensureSeeded(db: AppDatabase): Promise<void> {
         publishState: "PUBLISHED" as const,
         sortOrder: show.sortOrder,
         archiveMedia: { photos: [], recording_url: "" },
+      }))
+    );
+  }
+
+  const seededShows = await db.select().from(shows).orderBy(asc(shows.sortOrder));
+  const showRefs = seededShows.map((s) => ({ id: s.id, className: s.className, title: s.title }));
+
+  const existingSettings = await db.select({ total: count() }).from(siteSettings);
+  if ((existingSettings[0]?.total ?? 0) === 0) {
+    await db.insert(siteSettings).values({
+      eventPhase: "SALES",
+      themeMode: "USER_TOGGLE",
+      themeTokens: DEFAULT_THEME_TOKENS,
+      paymentConfig: normalizePaymentConfig(DEFAULT_PAYMENT_CONFIG, showRefs),
+      eventMeta: DEFAULT_EVENT_META,
+    });
+  } else {
+    // Backfill default 3+2 narahubung & QRIS config on existing DB rows without overwriting admin edits
+    const [current] = await db.select().from(siteSettings).limit(1);
+    if (current && (!current.paymentConfig.qris_config || !current.paymentConfig.manual_transfer_contacts)) {
+      await db
+        .update(siteSettings)
+        .set({
+          paymentConfig: normalizePaymentConfig(current.paymentConfig, showRefs),
+        })
+        .where(eq(siteSettings.id, current.id));
+    }
+  }
+
+  const existingSections = await db.select({ total: count() }).from(pageSections);
+  if ((existingSections[0]?.total ?? 0) === 0) {
+    await db.insert(pageSections).values(
+      DEFAULT_SECTIONS.map((s) => ({
+        sectionKey: s.sectionKey,
+        sortOrder: s.sortOrder,
+        isVisible: s.isVisible,
+        contentDraft: s.content,
+        contentPublished: s.content,
       }))
     );
   }

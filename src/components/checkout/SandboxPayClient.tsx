@@ -64,7 +64,7 @@ export function SandboxPayClient({
       <div className="relative p-6 sm:p-8">
         <CornerFiligree position="tr" color="var(--pb-accent)" className="h-9 w-9 opacity-60" />
       <p className="text-xs font-semibold" style={{ color: "var(--pb-accent)" }}>
-        Sandbox Payment Gateway (Mode Uji Coba Sebelum KYC Midtrans/Xendit Aktif)
+        Pembayaran Tiket Pena Basanta
       </p>
       <h1 className="mt-2 font-display text-3xl font-bold">
         Pembayaran Otomatis QRIS / VA

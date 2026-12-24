@@ -20,7 +20,7 @@ export function formatDateTimeId(dateInput: Date | string | null | undefined): s
 export function formatOrderStatusLabel(status: string): string {
   switch (status) {
     case "PENDING_PG":
-      return "Menunggu Pembayaran Otomatis";
+      return "Menunggu Pembayaran QRIS";
     case "PENDING_MANUAL":
       return "Menunggu Verifikasi Bukti Transfer";
     case "RESERVED_ONSITE":
@@ -41,7 +41,7 @@ export function formatOrderStatusLabel(status: string): string {
 export function formatPaymentMethodLabel(method: string): string {
   switch (method) {
     case "PG_AUTO":
-      return "Otomatis (QRIS / VA / E-Wallet)";
+      return "QRIS / Pembayaran Otomatis";
     case "MANUAL_TRANSFER":
       return "Transfer Bank Manual";
     case "PAY_AT_SCHOOL":

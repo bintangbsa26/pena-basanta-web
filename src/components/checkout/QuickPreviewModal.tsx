@@ -29,7 +29,6 @@ export interface PreviewShowItem {
 interface QuickPreviewModalProps {
   show: PreviewShowItem | null;
   onClose: () => void;
-  onSelectSupport?: (showId: string) => void;
   showTicketCta?: boolean;
 }
 
@@ -43,7 +42,6 @@ interface QuickPreviewModalProps {
 export function QuickPreviewModal({
   show,
   onClose,
-  onSelectSupport,
   showTicketCta = true,
 }: QuickPreviewModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -209,24 +207,13 @@ export function QuickPreviewModal({
                 >
                   Lihat Detail Penuh
                 </Link>
-                {onSelectSupport ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectSupport(show.id);
-                      onClose();
-                    }}
-                    className="pb-btn-primary text-sm"
-                  >
-                    Pilih Dukungan untuk {show.className}
-                  </button>
-                ) : showTicketCta ? (
+                {showTicketCta ? (
                   <Link
-                    href={`/pesan?kelas=${encodeURIComponent(show.slug)}`}
+                    href={`/pesan?drama=${encodeURIComponent(show.slug)}`}
                     onClick={onClose}
                     className="pb-btn-primary text-sm no-underline"
                   >
-                    Pesan Tiket untuk Dukung {show.className}
+                    Pesan Tiket Drama Ini
                   </Link>
                 ) : null}
               </div>

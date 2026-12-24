@@ -1,7 +1,18 @@
 import React from "react";
 import { notFound } from "next/navigation";
-import { getOrderByAccessToken } from "@/lib/services/ticketing";
+import { inArray } from "drizzle-orm";
+import { getDb } from "@/db";
+import { showSessions, siteSettings } from "@/db/schema";
+import {
+  getOrderByAccessToken,
+  processPaymentWebhookEvent,
+} from "@/lib/services/ticketing";
 import { getPublicSiteBundle } from "@/lib/services/site-data";
+import {
+  normalizePaymentConfig,
+  resolveManualContactsForShows,
+} from "@/lib/services/payment-config";
+import { checkMayarInvoiceStatus } from "@/lib/services/payment-gateway";
 import { SiteHeader } from "@/components/layout/SiteHeader";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { EditorialPageFrame } from "@/components/nusantara/NusantaraOrnaments";
@@ -29,11 +40,82 @@ export default async function PersonalTicketPage({
     notFound();
   }
 
-  const { order, proofs, supportedShow } = ticketData;
+  let { order, supportedShow } = ticketData;
   const { settings, shows } = siteBundle;
-  const matchedSupportedShow = supportedShow
-    ? shows.find((s) => s.id === supportedShow.id) ?? null
-    : null;
+
+  // If buyer just returned from Mayar.id checkout, verify payment status live on page load
+  if (
+    order.status === "PENDING_PG" &&
+    order.pgReference &&
+    order.entitlementSnapshot.qris_provider === "MAYAR" &&
+    order.entitlementSnapshot.mayar_invoice_id
+  ) {
+    const db = await getDb();
+    const [rawSettings] = await db.select().from(siteSettings).limit(1);
+    const fullCfg = normalizePaymentConfig(rawSettings?.paymentConfig);
+    const mayarStatus = await checkMayarInvoiceStatus({
+      mayarInvoiceId: order.entitlementSnapshot.mayar_invoice_id,
+      paymentConfig: fullCfg,
+    });
+    if (mayarStatus === "PAID" || mayarStatus === "EXPIRED" || mayarStatus === "FAILED") {
+      await processPaymentWebhookEvent({
+        pgReference: order.pgReference,
+        eventStatus: mayarStatus,
+        grossAmountIdr: order.totalIdr,
+        provider: "MAYAR",
+      });
+      const refreshed = await getOrderByAccessToken(token);
+      if (refreshed) {
+        order = refreshed.order;
+        supportedShow = refreshed.supportedShow;
+      }
+    }
+  }
+
+  // Match Narahubung specifically to the drama/class chosen by the buyer
+  const chosenShowId = order.supportedShowId ?? order.entitlementSnapshot.selected_show_id ?? null;
+  let targetShowIds: string[] = chosenShowId ? [chosenShowId] : [];
+  if (targetShowIds.length === 0) {
+    const sessionIds = order.entitlementSnapshot.session_ids ?? [];
+    if (sessionIds.length > 0) {
+      const db = await getDb();
+      const sessRows = await db
+        .select({ showId: showSessions.showId })
+        .from(showSessions)
+        .where(inArray(showSessions.id, sessionIds));
+      targetShowIds = sessRows
+        .map((r) => r.showId)
+        .filter((id): id is string => Boolean(id));
+    }
+  }
+
+  const classContacts = resolveManualContactsForShows(
+    settings.paymentConfig,
+    targetShowIds,
+    shows.map((s) => ({ id: s.id, className: s.className, title: s.title }))
+  );
+
+  const matchedShow = chosenShowId
+    ? shows.find((s) => s.id === chosenShowId) ?? null
+    : supportedShow
+      ? shows.find((s) => s.id === supportedShow.id) ?? null
+      : null;
+
+  const selectedDrama = matchedShow
+    ? {
+        className: matchedShow.className,
+        title: matchedShow.title,
+        posterUrl: matchedShow.posterUrl,
+        regionThemeKey: matchedShow.regionThemeKey as RegionThemeKey,
+      }
+    : order.entitlementSnapshot.selected_class_name && order.entitlementSnapshot.selected_show_title
+      ? {
+          className: order.entitlementSnapshot.selected_class_name,
+          title: order.entitlementSnapshot.selected_show_title,
+          posterUrl: "",
+          regionThemeKey: "soga" as RegionThemeKey,
+        }
+      : null;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -59,7 +141,6 @@ export default async function PersonalTicketPage({
                 bookingCode: order.bookingCode,
                 accessToken: order.accessToken,
                 buyerName: order.buyerName,
-                buyerCategory: order.buyerCategory,
                 quantity: order.quantity,
                 subtotalIdr: order.subtotalIdr,
                 feeIdr: order.feeIdr,
@@ -78,22 +159,8 @@ export default async function PersonalTicketPage({
                   session_names: order.entitlementSnapshot.session_names,
                 },
               }}
-              proofs={proofs.map((p) => ({
-                id: p.id,
-                reviewStatus: p.reviewStatus,
-                reviewNote: p.reviewNote,
-                uploadedAt: p.uploadedAt.toISOString(),
-              }))}
-              supportedShow={
-                supportedShow
-                  ? {
-                      className: supportedShow.className,
-                      title: supportedShow.title,
-                      posterUrl: matchedSupportedShow?.posterUrl ?? "",
-                      regionThemeKey: supportedShow.regionThemeKey as RegionThemeKey,
-                    }
-                  : null
-              }
+              selectedDrama={selectedDrama}
+              classContacts={classContacts}
               eventMeta={settings.eventMeta}
               paymentConfig={settings.paymentConfig}
             />
